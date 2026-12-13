@@ -86,7 +86,7 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 	case k.LastUsedAt != nil:
 		lastUsed = ago(now.Sub(*k.LastUsedAt))
 	case k.LastUsedSource == model.LastUsedUnavailable:
-		lastUsed = "before 2026"
+		lastUsed = "none since 2026"
 	}
 	expires := "never"
 	if k.ExpiresAt != nil {

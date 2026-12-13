@@ -22,7 +22,7 @@ const (
 )
 
 // lastUsedSince is the earliest use OpenRouter records in last_used_at. A null
-// value with nonzero usage means the key was last used before it.
+// value only rules out use since then.
 var lastUsedSince = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 const day = 24 * time.Hour
@@ -106,7 +106,7 @@ func staleness(k model.Key, limit time.Duration, now time.Time) (bool, string) {
 		idle := now.Sub(*k.LastUsedAt)
 		return idle > limit, fmt.Sprintf("idle %d days", int(idle/day))
 	case k.LastUsedSource == model.LastUsedUnavailable:
-		return now.Sub(lastUsedSince) > limit, "last used before 2026"
+		return now.Sub(lastUsedSince) > limit, "no use recorded since 2026"
 	default:
 		return now.Sub(k.CreatedAt) > limit, "never used"
 	}

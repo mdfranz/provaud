@@ -166,6 +166,24 @@ func TestJSONReportAndThresholds(t *testing.T) {
 	}
 }
 
+// A zero-spend key older than use tracking may have been used until the end of
+// 2025, so it is not stale until the threshold has passed since then.
+func TestKeyOlderThanUseTracking(t *testing.T) {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a"}
+	s.Keys["ws-a"] = []string{"early"}
+	s.Fields = map[string]map[string]any{"early": {"created_at": "2025-11-01T00:00:00Z"}}
+	// The test clock is 59 days after the start of 2026.
+	r := run(t, s, testrouter.Key, "--stale-days=60")
+	if strings.Contains(r.out, "stale  ") || strings.Contains(r.out, "stale,") || !strings.Contains(r.out, "none since 2026") {
+		t.Errorf("flagged too early:\n%s", r.out)
+	}
+	r = run(t, s, testrouter.Key, "--stale-days=58", "--json")
+	if !strings.Contains(r.out, `"no use recorded since 2026"`) || !strings.Contains(r.out, `"last_used_source": "unavailable"`) {
+		t.Errorf("not flagged:\n%s", r.out)
+	}
+}
+
 func TestNoKeys(t *testing.T) {
 	s := testrouter.New(t)
 	s.Workspaces = []string{"ws-a"}

@@ -103,7 +103,9 @@ func normalize(t config.Target, workspaces []openrouter.Workspace, keys []openro
 		if k.LimitReset != nil {
 			n.LimitReset = *k.LimitReset
 		}
-		if k.LastUsedAt == nil && (k.Usage > 0 || k.BYOKUsage > 0) {
+		// Without a timestamp, a key with spend or one older than tracking may
+		// have been used before it began, free calls included.
+		if k.LastUsedAt == nil && (k.Usage > 0 || k.BYOKUsage > 0 || k.CreatedAt.Before(lastUsedSince)) {
 			n.LastUsedSource = model.LastUsedUnavailable
 		}
 		switch {
