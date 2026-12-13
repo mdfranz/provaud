@@ -1,0 +1,46 @@
+# provaud
+
+A read-only audit of LLM provider API keys. It flags risky keys and reports what changed since the last run. Only OpenRouter is supported so far.
+
+## Quick start
+
+Needs Go 1.26.12 or later (older versions download it automatically) and an OpenRouter [management key](https://openrouter.ai/settings/management-keys). Give the key **Read Only** access to API keys and Workspaces.
+
+```bash
+export OPENROUTER_MANAGEMENT_KEY=...
+go run ./cmd/provaud audit openrouter
+```
+
+## Flags
+
+| Flag | Default | Meaning |
+| :--- | :--- | :--- |
+| `--stale-days N` | 30 | Flag keys idle for more than N days |
+| `--max-age-days N` | 90 | Flag keys created more than N days ago |
+| `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots are saved |
+| `--json` | off | Print the full report as JSON |
+
+Exit codes: `0` the audit ran (with or without findings), `1` it failed, `2` bad usage.
+
+`PROVAUD_LOG_PATH` and `PROVAUD_LOG_LEVEL` (`debug`, `info`, `warn`, `error`) control the local log, which defaults to `provaud.log` in the default state directory.
+
+## Findings
+
+`stale`, `no-expiry`, `no-limit`, `old`, `byok-uncapped`, `duplicate-name`, `disabled` and `expired`.
+
+## What it cannot see
+
+- A workspace-scoped key covers only its own workspace; the report says `PARTIAL COVERAGE`. Use an organization-scoped key to cover every workspace.
+- Personal and organization accounts need separate runs. Give each its own `--state-dir`.
+- OpenRouter does not list management keys and has no audit log.
+- Keys created and deleted between two runs are missed.
+
+Reports contain key names, IDs and masked hints. Do not paste them into issues or pull requests.
+
+## Development
+
+```bash
+go build ./... && go vet ./... && go test ./... && gofmt -l .
+```
+
+CI also runs the race detector, a linter and a vulnerability scan. See [PLAN.md](PLAN.md) for the design and [CLAUDE.md](CLAUDE.md) for the working rules.
