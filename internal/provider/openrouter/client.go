@@ -3,17 +3,13 @@ package openrouter
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
-	"time"
 
-	"github.com/mdfranz/provaud/internal/sanitize"
+	"github.com/mdfranz/provaud/internal/provider"
 	"github.com/mdfranz/provaud/internal/secrets"
 )
 
@@ -23,64 +19,22 @@ const DefaultBaseURL = "https://openrouter.ai/api/v1"
 // errShifted means offset pagination could not be trusted.
 var errShifted = errors.New("openrouter: list changed or did not page consistently during listing; run again")
 
-const (
-	maxAttempts  = 4
-	maxBodyBytes = 16 << 20
-	maxPages     = 10_000
-	maxWait      = 30 * time.Second
-)
+const maxPages = 10_000
 
 // APIError is a non-2xx response.
-type APIError struct {
-	Status  int
-	Path    string
-	Message string
-	// AfterFirstPage reports a workspace listing failure after it began.
-	AfterFirstPage bool
-}
-
-func (e *APIError) Error() string {
-	return fmt.Sprintf("openrouter: GET %s: %d %s", e.Path, e.Status, e.Message)
-}
+type APIError = provider.APIError
 
 // Options configures a Client. Zero values select production defaults.
-type Options struct {
-	BaseURL   string
-	Transport http.RoundTripper
-	Timeout   time.Duration // per attempt
-	Sleep     func(context.Context, time.Duration) error
-}
+type Options = provider.Options
 
 // Client issues GET requests with a management key.
-type Client struct {
-	base  string
-	key   secrets.Secret
-	http  *http.Client
-	sleep func(context.Context, time.Duration) error
-}
+type Client struct{ http *provider.Client }
 
 // New returns a client.
 func New(key secrets.Secret, o Options) *Client {
-	if o.BaseURL == "" {
-		o.BaseURL = DefaultBaseURL
-	}
-	if o.Timeout == 0 {
-		o.Timeout = 30 * time.Second
-	}
-	if o.Sleep == nil {
-		o.Sleep = sleep
-	}
-	return &Client{
-		base:  strings.TrimRight(o.BaseURL, "/"),
-		key:   key,
-		sleep: o.Sleep,
-		http: &http.Client{
-			Transport: o.Transport,
-			Timeout:   o.Timeout,
-			// The API does not redirect; never carry the key elsewhere.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-	}
+	return &Client{provider.NewClient("openrouter", DefaultBaseURL, key, func(h http.Header, s secrets.Secret) {
+		h.Set("Authorization", "Bearer "+s.Reveal())
+	}, o)}
 }
 
 // Workspaces lists every workspace. A workspace-scoped key gets a 403 APIError.
@@ -92,7 +46,7 @@ func (c *Client) Workspaces(ctx context.Context) ([]Workspace, error) {
 			TotalCount int          `json:"total_count"`
 		}
 		q := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {"100"}}
-		if err := c.get(ctx, "/workspaces", q, &page); err != nil {
+		if err := c.http.Get(ctx, "/workspaces", q, &page); err != nil {
 			var apiErr *APIError
 			if errors.As(err, &apiErr) {
 				apiErr.AfterFirstPage = total >= 0
@@ -138,7 +92,7 @@ func (c *Client) Keys(ctx context.Context, workspaceID string) ([]Key, error) {
 		if workspaceID != "" {
 			q.Set("workspace_id", workspaceID)
 		}
-		if err := c.get(ctx, "/keys", q, &page); err != nil {
+		if err := c.http.Get(ctx, "/keys", q, &page); err != nil {
 			return nil, err
 		}
 		if page.Data == nil {
@@ -209,7 +163,7 @@ func paginate[T any](fetch func(offset int) ([]T, error), id func(T) string) ([]
 	return nil, errors.New("openrouter: too many pages")
 }
 
-func clean(s string) string { return sanitize.Text(s, sanitize.MaxLen) }
+func clean(s string) string { return provider.Clean(s) }
 
 func cleanPtr(s *string) {
 	if s != nil {
@@ -224,83 +178,5 @@ func cleanKey(k *Key) {
 	for i := range k.Tags {
 		k.Tags[i].Key = clean(k.Tags[i].Key)
 		cleanPtr(k.Tags[i].Value)
-	}
-}
-
-// get fetches path into out, retrying rate limits, server errors and
-// transport failures.
-func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
-	var last error
-	for attempt := range maxAttempts {
-		retryAfter, retry, err := c.once(ctx, path, q, out)
-		if err == nil {
-			return nil
-		}
-		last = err
-		if !retry || ctx.Err() != nil || attempt == maxAttempts-1 {
-			break
-		}
-		wait := max(retryAfter, time.Second<<attempt)
-		if err := c.sleep(ctx, min(wait, maxWait)); err != nil {
-			return err
-		}
-	}
-	return last
-}
-
-func (c *Client) once(ctx context.Context, path string, q url.Values, out any) (retryAfter time.Duration, retry bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path+"?"+q.Encode(), nil)
-	if err != nil {
-		return 0, false, fmt.Errorf("openrouter: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.key.Reveal())
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "provaud")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return 0, true, fmt.Errorf("openrouter: GET %s: %w", path, err)
-	}
-	defer func() { _ = resp.Body.Close() }() // read-only; nothing to do on failure
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
-	if err != nil {
-		return 0, true, fmt.Errorf("openrouter: GET %s: reading response: %w", path, err)
-	}
-	if len(body) > maxBodyBytes {
-		return 0, false, fmt.Errorf("openrouter: GET %s: response too large", path)
-	}
-	if resp.StatusCode != http.StatusOK {
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			retryAfter = time.Duration(min(s, int(maxWait/time.Second))) * time.Second
-		}
-		retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return retryAfter, retry, &APIError{Status: resp.StatusCode, Path: path, Message: c.errorMessage(body, resp.StatusCode)}
-	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return 0, false, fmt.Errorf("openrouter: GET %s: decoding response: %w", path, err)
-	}
-	return 0, false, nil
-}
-
-// errorMessage takes only the documented error.message, never the raw body.
-func (c *Client) errorMessage(body []byte, status int) string {
-	var e struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(body, &e) != nil || e.Error.Message == "" {
-		return http.StatusText(status)
-	}
-	return clean(strings.ReplaceAll(e.Error.Message, c.key.Reveal(), "[redacted]"))
-}
-
-func sleep(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
 	}
 }

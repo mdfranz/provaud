@@ -22,6 +22,7 @@ const (
 // Snapshot holds the key configuration and coverage observed in one audit.
 type Snapshot struct {
 	Version      int                 `json:"version"`
+	OrgID        string              `json:"org_id,omitempty"`
 	GeneratedAt  time.Time           `json:"generated_at"`
 	Partial      bool                `json:"partial"`
 	WorkspaceIDs []string            `json:"workspace_ids"`

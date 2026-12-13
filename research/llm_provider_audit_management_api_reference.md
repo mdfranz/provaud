@@ -360,6 +360,10 @@ curl -sS -H "x-api-key: $ANTHROPIC_ADMIN_KEY" -H "anthropic-version: 2026-10-21"
 | `GET /v1/organizations/analytics/usage` (`anthropic-beta: analytics-usage-cost-2026-08-24`, `time_bucket_width=1d`, `group_by[]=api_key_id`) | 200 |
 | `GET /v1/organizations/analytics/cost` (`anthropic-beta: analytics-usage-cost-2026-08-24`, `time_bucket_width=1d`, `group_by[]=api_key_id`) | 200 |
 
+### API key pagination
+
+* `/v1/organizations/api_keys` paginates with `after_id=<last_id>` and `has_more` (live). Walking the list in small pages returned the same IDs, in the same order, as one large page, and `last_id` was each page's final item.
+
 ### Admin directory, workspaces, and rate limits
 
 * **Pagination differs by endpoint family:**

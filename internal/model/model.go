@@ -1,7 +1,10 @@
 // Package model holds provider-neutral types.
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Coverage says how much of an account a collection could see.
 type Coverage struct {
@@ -18,7 +21,9 @@ type Coverage struct {
 // Key statuses.
 const (
 	StatusActive   = "active"
+	StatusInactive = "inactive"
 	StatusDisabled = "disabled"
+	StatusArchived = "archived"
 	StatusExpired  = "expired"
 )
 
@@ -32,6 +37,7 @@ const (
 type Key struct {
 	Target         string     `json:"target"`
 	Provider       string     `json:"provider"`
+	OrgID          string     `json:"org_id,omitempty"`
 	ID             string     `json:"key_id"`
 	Name           string     `json:"name"`
 	Hint           string     `json:"key_hint,omitempty"`
@@ -39,6 +45,8 @@ type Key struct {
 	ContainerID    string     `json:"container_id,omitempty"`
 	ContainerName  string     `json:"container_name,omitempty"`
 	CreatedBy      string     `json:"created_by,omitempty"`
+	OwnerID        string     `json:"owner_id,omitempty"`
+	OwnerType      string     `json:"owner_type,omitempty"`
 	Status         string     `json:"status"`
 	Disabled       bool       `json:"disabled"`
 	CreatedAt      time.Time  `json:"created_at"`
@@ -48,8 +56,8 @@ type Key struct {
 	SpendLimitUSD  *float64   `json:"spend_limit_usd"`
 	LimitReset     string     `json:"limit_reset,omitempty"`
 	LimitHasBYOK   bool       `json:"limit_includes_byok"`
-	UsageUSD       float64    `json:"usage_usd"`
-	BYOKUsageUSD   float64    `json:"byok_usage_usd"`
+	UsageUSD       *float64   `json:"usage_usd"`      // nil when not reported
+	BYOKUsageUSD   *float64   `json:"byok_usage_usd"` // nil when not reported
 	Tags           []string   `json:"tags,omitempty"`
 }
 
@@ -94,6 +102,20 @@ type Thresholds struct {
 	StaleDays  int `json:"stale_days"`
 	MaxAgeDays int `json:"max_age_days"`
 	ExpiryDays int `json:"expiry_days"`
+	// NoStale means the provider has no last-use data, so StaleDays was unused.
+	NoStale bool `json:"-"`
+}
+
+// MarshalJSON omits stale_days when no stale check ran.
+func (t Thresholds) MarshalJSON() ([]byte, error) {
+	type plain Thresholds
+	if t.NoStale {
+		return json.Marshal(struct {
+			MaxAgeDays int `json:"max_age_days"`
+			ExpiryDays int `json:"expiry_days"`
+		}{t.MaxAgeDays, t.ExpiryDays})
+	}
+	return json.Marshal(plain(t))
 }
 
 // SnapshotKey is the normalized key configuration used for historical diffs.
@@ -106,6 +128,8 @@ type SnapshotKey struct {
 	SpendLimitUSD *float64   `json:"spend_limit_usd"`
 	LimitReset    string     `json:"limit_reset"`
 	LimitHasBYOK  bool       `json:"limit_includes_byok"`
+	Status        string     `json:"status,omitempty"`
+	OwnerID       string     `json:"owner_id,omitempty"`
 }
 
 // KeyChange records an update to an existing key.
@@ -133,13 +157,25 @@ type SnapshotDiff struct {
 	Note       string        `json:"note"`
 }
 
+// Posture describes how far the account can be audited and how risky the audit
+// credential itself is.
+type Posture struct {
+	// AuditLogEnabled is nil when it could not be determined.
+	AuditLogEnabled    *bool     `json:"audit_log_enabled"`
+	CredentialType     string    `json:"audit_credential_type"`
+	CredentialReadOnly bool      `json:"audit_credential_read_only"`
+	Findings           []Finding `json:"findings"`
+}
+
 // Report is the result of auditing one target.
 type Report struct {
 	Target      string        `json:"target"`
 	Provider    string        `json:"provider"`
+	OrgID       string        `json:"org_id,omitempty"`
 	GeneratedAt time.Time     `json:"generated_at"`
 	Thresholds  Thresholds    `json:"thresholds"`
 	Coverage    Coverage      `json:"coverage"`
 	Keys        []AuditedKey  `json:"keys"`
 	Changes     *SnapshotDiff `json:"changes,omitempty"`
+	Posture     *Posture      `json:"posture,omitempty"`
 }

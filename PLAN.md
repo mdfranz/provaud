@@ -250,7 +250,7 @@ cmd/provaud
 3. **Dependency-light hand-written `net/http` clients (`internal/provider/*`):**
    Following `bskyban`'s `internal/bsky`, avoid heavy inference SDKs that lag behind or omit admin/compliance endpoints. Centralize HTTP retries/rate-limit backoff, pagination helpers, explicit timeouts, and error sanitization in shared provider helpers.
 4. **Read-only by construction:**
-   Collection packages only issue read operations (`GET`, plus OpenRouter's read-only `POST /api/v1/analytics/query`). If remediation writes are ever added later, they live behind an explicit opt-in boundary (never inside collection interfaces).
+   Collection packages only issue read operations (`GET`, plus OpenRouter's read-only `POST /api/v1/analytics/query`). If remediation writes are ever added later, they live behind an explicit opt-in boundary (never inside collection interfaces). Some audit credentials can write (Anthropic Console Admin keys have no read-only option), so the shared client also refuses every non-`GET` request at run time; adding the OpenRouter analytics `POST` means allowing that one path explicitly.
 5. **Referenced credentials with preflight validation (see §5):**
    Resolve keys through secret references (environment variables first); never write credentials to snapshots or logs. Validate key prefixes/types before auditing (e.g., distinguish Anthropic `sk-ant-admin01-` vs. `sk-ant-api01-`; keep `DOUBLEWORD_PLATFORM_KEY` separate from `DW_API_KEY`).
 6. **Atomic local snapshots & append-only run log (`internal/store`):**

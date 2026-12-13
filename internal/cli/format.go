@@ -34,8 +34,14 @@ func writeText(w io.Writer, r model.Report) error {
 		}
 		workspaces[k.ContainerID] = true
 	}
-	fmt.Fprintf(&b, "OpenRouter key audit: %d keys, %d flagged (stale >%dd, old >%dd, expiring <=%dd)\n",
-		len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
+	anthropic := r.Provider == "anthropic"
+	if anthropic {
+		fmt.Fprintf(&b, "Anthropic key audit: %d keys, %d flagged (old >%dd, expiring <=%dd)\n",
+			len(r.Keys), flagged, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
+	} else {
+		fmt.Fprintf(&b, "OpenRouter key audit: %d keys, %d flagged (stale >%dd, old >%dd, expiring <=%dd)\n",
+			len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
+	}
 	if r.Coverage.Partial {
 		fmt.Fprintf(&b, "PARTIAL COVERAGE: %s\n", r.Coverage.Reason)
 	}
@@ -45,14 +51,26 @@ func writeText(w io.Writer, r model.Report) error {
 		b.WriteByte('\n')
 		t := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 		header := []string{"RISK", "NAME", "STATUS", "AGE", "LAST USED", "EXPIRES", "LIMIT", "USAGE", "FINDINGS"}
+		if anthropic {
+			header = []string{"RISK", "NAME", "STATUS", "AGE", "EXPIRES", "FINDINGS"}
+		}
 		if showWorkspace {
 			header = slices.Insert(header, 2, "WORKSPACE")
 		}
 		fmt.Fprintln(t, strings.Join(header, "\t"))
 		for _, k := range r.Keys {
 			row := keyRow(k, r.GeneratedAt)
+			workspace := k.ContainerName
+			if anthropic {
+				row = []string{row[0], row[1], row[2], row[3], row[5], row[8]}
+				// Workspace names are not collected yet.
+				workspace = k.ContainerID
+				if workspace == "" {
+					workspace = "(organization)"
+				}
+			}
 			if showWorkspace {
-				row = slices.Insert(row, 2, sanitize.Text(k.ContainerName, nameWidth))
+				row = slices.Insert(row, 2, sanitize.Text(workspace, nameWidth))
 			}
 			fmt.Fprintln(t, strings.Join(row, "\t"))
 		}
@@ -65,6 +83,13 @@ func writeText(w io.Writer, r model.Report) error {
 	if r.Changes != nil {
 		if err := writeChanges(&b, *r.Changes); err != nil {
 			return err
+		}
+	}
+
+	if r.Posture != nil {
+		b.WriteString("\nPosture:\n")
+		for _, p := range r.Posture.Findings {
+			fmt.Fprintf(&b, "  %-6s %s: %s\n", strings.ToUpper(string(p.Severity)), p.Check, p.Detail)
 		}
 	}
 
@@ -132,6 +157,12 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 	if k.ExpiresAt != nil {
 		expires = k.ExpiresAt.UTC().Format(time.DateOnly)
 	}
+	var usage float64
+	for _, u := range []*float64{k.UsageUSD, k.BYOKUsageUSD} {
+		if u != nil {
+			usage += *u
+		}
+	}
 	limit := "none"
 	if k.SpendLimitUSD != nil {
 		limit = fmt.Sprintf("$%.2f", *k.SpendLimitUSD)
@@ -141,7 +172,7 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 	}
 	return []string{
 		risk, sanitize.Text(k.Name, nameWidth), k.Status, fmt.Sprintf("%dd", int(now.Sub(k.CreatedAt).Hours()/24)),
-		lastUsed, expires, limit, fmt.Sprintf("$%.2f", k.UsageUSD+k.BYOKUsageUSD), checks,
+		lastUsed, expires, limit, fmt.Sprintf("$%.2f", usage), checks,
 	}
 }
 
@@ -161,6 +192,7 @@ func writeTally(b *bytes.Buffer, keys []model.AuditedKey) {
 		"old": "due for rotation", "byok-uncapped": "BYOK usage is outside the limit",
 		"expiring": "expires soon; rotate if still used",
 		"disabled": "disabled; delete if unneeded", "expired": "expired; delete",
+		"inactive":       "inactive; archive if unneeded",
 		"duplicate-name": "name is not unique",
 	}
 	count := map[string]int{}

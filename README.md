@@ -1,6 +1,6 @@
 # provaud
 
-A read-only audit of LLM provider API keys. It flags risky keys and reports what changed since the last run. Only OpenRouter is supported so far.
+A read-only audit of LLM provider API keys. It flags risky keys and reports what changed since the last run. OpenRouter and Anthropic are supported.
 
 ## Quick start
 
@@ -11,11 +11,18 @@ export OPENROUTER_MANAGEMENT_KEY=...
 go run ./cmd/provaud audit openrouter
 ```
 
+For Anthropic, set a Console [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys) (`sk-ant-admin01-...`). `provaud` only sends `GET` requests, but the key itself is **not read-only**, so give it a short expiry.
+
+```bash
+export ANTHROPIC_ADMIN_KEY=...
+go run ./cmd/provaud audit anthropic
+```
+
 ## Flags
 
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |
-| `--stale-days N` | 30 | Flag keys idle for more than N days |
+| `--stale-days N` | 30 | Flag keys idle for more than N days (OpenRouter only) |
 | `--max-age-days N` | 90 | Flag keys created more than N days ago |
 | `--expiry-days N` | 14 | Flag keys expiring within N days |
 | `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots are saved |
@@ -27,11 +34,17 @@ Exit codes: `0` the audit ran (with or without findings), `1` it failed, `2` bad
 
 ## Findings
 
-`stale`, `no-expiry`, `expiring`, `no-limit`, `old`, `byok-uncapped`, `duplicate-name`, `disabled` and `expired`.
+| Provider | Key findings |
+| :--- | :--- |
+| OpenRouter | `stale`, `no-expiry`, `expiring`, `no-limit`, `old`, `byok-uncapped`, `duplicate-name`, `disabled`, `expired` |
+| Anthropic | `no-expiry`, `expiring`, `old`, `duplicate-name`, `inactive`, `expired` |
+
+The Anthropic report also has posture findings about the account and the audit key.
 
 ## What it cannot see
 
-- A workspace-scoped key covers only its own workspace; the report says `PARTIAL COVERAGE`. Use an organization-scoped key to cover every workspace.
+- Anthropic does not report when a key was last used, so there is no `stale` check yet. Admin API keys are not listed, and there are no per-key spend limits.
+- A workspace-scoped OpenRouter key covers only its own workspace; the report says `PARTIAL COVERAGE`. Use an organization-scoped key to cover every workspace.
 - Personal and organization accounts need separate runs. Give each its own `--state-dir`.
 - OpenRouter does not list management keys and has no audit log.
 - Keys created and deleted between two runs are missed.
