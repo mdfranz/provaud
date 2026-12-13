@@ -43,17 +43,17 @@ type StateStore interface {
 	Close() error
 }
 
-// DBPath resolves the SQLite database path using PROVAUD_DB, then an explicit
-// stateDir, then $XDG_STATE_HOME/provaud/provaud.db, then ~/.local/state/provaud/provaud.db.
+// DBPath resolves the SQLite database path using an explicit stateDir (the
+// --state-dir flag), then PROVAUD_DB, then $XDG_STATE_HOME/provaud/provaud.db, then ~/.local/state/provaud/provaud.db.
 func DBPath(stateDir string, getenv func(string) string) (string, error) {
 	if getenv == nil {
 		getenv = func(string) string { return "" }
 	}
-	if p := getenv("PROVAUD_DB"); p != "" {
-		return p, nil
-	}
 	if stateDir != "" {
 		return filepath.Join(stateDir, "provaud.db"), nil
+	}
+	if p := getenv("PROVAUD_DB"); p != "" {
+		return p, nil
 	}
 	// The XDG spec says to ignore a relative XDG_STATE_HOME.
 	if d := getenv("XDG_STATE_HOME"); filepath.IsAbs(d) {

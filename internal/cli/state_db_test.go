@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -169,8 +170,20 @@ func TestStateDBAnthropicOrgIDAndFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(okReqs) != 3 {
-		t.Fatalf("first run requests = %d, want 3", len(okReqs))
+	paths := map[string]int{}
+	for _, r := range okReqs {
+		paths[r.Path]++
+	}
+	// The 90-day usage and cost history takes three spans each.
+	want := map[string]int{
+		"/v1/organizations/me":                  1,
+		"/v1/organizations/compliance_settings": 1,
+		"/v1/organizations/api_keys":            1,
+		"/v1/organizations/analytics/usage":     3,
+		"/v1/organizations/analytics/cost":      3,
+	}
+	if !maps.Equal(paths, want) {
+		t.Fatalf("first run requests by path = %v, want %v", paths, want)
 	}
 	for _, r := range okReqs {
 		if r.OrgID != "org_EXAMPLE" {

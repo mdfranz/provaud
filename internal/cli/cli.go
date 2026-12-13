@@ -27,7 +27,8 @@ Audits provider API keys. Read-only.
   --stale-days N     flag keys idle for more than N days (default 30)
   --max-age-days N   flag keys created more than N days ago (default 90)
   --expiry-days N    flag keys expiring within N days (default 14)
-  --state-dir DIR    store snapshots under DIR (default: XDG state directory)
+  --state-dir DIR    store snapshots and the request database under DIR
+                     (default: XDG state directory)
   --json             print the full report as JSON
 `
 
@@ -124,7 +125,7 @@ func runAudit(ctx context.Context, opts options, env Env) (err error) {
 		return err
 	}
 	if o.Store == nil {
-		dbPath, err := store.DBPath(o.StateDir, env.Getenv)
+		dbPath, err := store.DBPath(opts.stateDir, env.Getenv)
 		if err != nil {
 			return err
 		}

@@ -23,8 +23,7 @@ func TestDBPathPrecedence(t *testing.T) {
 		wantErr  bool
 	}{
 		{
-			name:     "PROVAUD_DB wins over everything",
-			stateDir: "/tmp/override-state",
+			name: "PROVAUD_DB wins over the default locations",
 			env: map[string]string{
 				"PROVAUD_DB":     "/tmp/custom/state.db",
 				"XDG_STATE_HOME": "/tmp/xdg",
@@ -33,10 +32,12 @@ func TestDBPathPrecedence(t *testing.T) {
 			want: "/tmp/custom/state.db",
 		},
 		{
-			name:     "stateDir wins over XDG and HOME",
+			name:     "stateDir wins over PROVAUD_DB, XDG and HOME",
 			stateDir: "/tmp/override-state",
-			env:      map[string]string{"XDG_STATE_HOME": "/tmp/xdg", "HOME": "/home/example"},
-			want:     filepath.Join("/tmp/override-state", "provaud.db"),
+			env: map[string]string{
+				"PROVAUD_DB": "/tmp/custom/state.db", "XDG_STATE_HOME": "/tmp/xdg", "HOME": "/home/example",
+			},
+			want: filepath.Join("/tmp/override-state", "provaud.db"),
 		},
 		{
 			name: "XDG_STATE_HOME when absolute",
