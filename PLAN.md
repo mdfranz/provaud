@@ -356,7 +356,7 @@ The two serve different purposes: the database is the durable record of what `pr
 ### 6.1 State Database (Eventual, SQLite)
 
 * **Purpose:** record every request `provaud` makes to a provider API, grouped by run. This is `provaud`'s own activity, separate from the `audit_event` records collected from providers (§2.5).
-* **Driver:** prefer a pure-Go driver (e.g., `modernc.org/sqlite`) so builds need no cgo.
+* **Driver:** `github.com/mattn/go-sqlite3` via `database/sql`, imported only inside `internal/store` behind a store interface.
 * **Location:** `$XDG_STATE_HOME/provaud/` (default `~/.local/state/provaud/`), overridable with `PROVAUD_DB`; file mode `0600`.
 * **Initial tables:**
 

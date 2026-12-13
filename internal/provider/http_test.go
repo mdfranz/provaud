@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mdfranz/provaud/internal/secrets"
 )
@@ -57,5 +59,42 @@ func TestProvidersUseTheSharedClient(t *testing.T) {
 		if found := bypass.Find(source); found != nil {
 			t.Errorf("%s uses %s: send requests through provider.Client", file, found)
 		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestAttemptContextAcrossRetries(t *testing.T) {
+	if got := Attempt(context.Background()); got != 1 {
+		t.Fatalf("default Attempt = %d, want 1", got)
+	}
+	if got := Attempt(WithAttempt(context.Background(), 0)); got != 1 {
+		t.Fatalf("non-positive Attempt = %d, want 1", got)
+	}
+
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer s.Close()
+
+	var attempts []int
+	var calls atomic.Int32
+	c := NewClient("example", s.URL, secrets.New("EXAMPLE"), func(http.Header, secrets.Secret) {}, Options{
+		Sleep: func(context.Context, time.Duration) error { return nil },
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			attempts = append(attempts, Attempt(req.Context()))
+			if calls.Add(1) < 3 {
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: make(http.Header), Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}, nil
+		}),
+	})
+	var out any
+	// Empty body triggers decode error on 200, which stops retries on attempt 3.
+	_ = c.Get(context.Background(), "/keys", nil, &out)
+	if !slices.Equal(attempts, []int{1, 2, 3}) {
+		t.Errorf("attempts = %v, want [1 2 3]", attempts)
 	}
 }
