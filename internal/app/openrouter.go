@@ -20,12 +20,13 @@ import (
 
 // Options carries dependencies. Zero values select production defaults.
 type Options struct {
-	Getenv     func(string) string
-	Log        *slog.Logger
-	OpenRouter openrouter.Options
-	Anthropic  anthropic.Options
-	Now        func() time.Time
-	StateDir   string
+	Getenv        func(string) string
+	Log           *slog.Logger
+	OpenRouter    openrouter.Options
+	Anthropic     anthropic.Options
+	Now           func() time.Time
+	StateDir      string
+	TargetOptions func(config.Target, Options) Options
 }
 
 // openRouterGaps are things its API can never show.
@@ -39,6 +40,9 @@ var openRouterGaps = []string{
 func AuditOpenRouter(ctx context.Context, t config.Target, th model.Thresholds, o Options) (model.Report, error) {
 	key, err := t.Credential("management", o.Getenv)
 	if err != nil {
+		return model.Report{}, err
+	}
+	if err := checkExpectedOrg(t, ""); err != nil {
 		return model.Report{}, err
 	}
 	log := o.Log

@@ -55,6 +55,9 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 	if err != nil {
 		return model.Report{}, err
 	}
+	if err := checkExpectedOrg(t, org.ID); err != nil {
+		return model.Report{}, err
+	}
 	posture, err := anthropicPosture(ctx, c)
 	if err != nil {
 		return model.Report{}, err

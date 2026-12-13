@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/mdfranz/provaud/internal/app"
 	"github.com/mdfranz/provaud/internal/config"
@@ -14,13 +15,14 @@ import (
 	"github.com/mdfranz/provaud/internal/model"
 )
 
-const usage = `usage: provaud audit <openrouter|anthropic> [flags]
+const usage = `usage: provaud audit [target|provider] [flags]
 
 Audits provider API keys. Read-only.
 
   openrouter   needs OPENROUTER_MANAGEMENT_KEY
   anthropic    needs ANTHROPIC_ADMIN_KEY (a Console Admin key)
 
+  --config FILE      path to JSON config file (default: $XDG_CONFIG_HOME/provaud/config.json)
   --stale-days N     flag keys idle for more than N days (default 30)
   --max-age-days N   flag keys created more than N days ago (default 90)
   --expiry-days N    flag keys expiring within N days (default 14)
@@ -29,7 +31,8 @@ Audits provider API keys. Read-only.
 `
 
 type options struct {
-	provider   string
+	selector   string
+	configPath string
 	thresholds model.Thresholds
 	stateDir   string
 	json       bool
@@ -40,21 +43,28 @@ func parse(args []string) (options, error) {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		return o, flag.ErrHelp
 	}
-	if len(args) < 2 || args[0] != "audit" || (args[1] != "openrouter" && args[1] != "anthropic") {
+	if len(args) < 1 || args[0] != "audit" {
 		return o, errors.New("unknown command")
 	}
-	o.provider = args[1]
+	rest := args[1:]
+	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		o.selector = rest[0]
+		rest = rest[1:]
+	}
 	fs := flag.NewFlagSet("provaud", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	fs.StringVar(&o.configPath, "config", "", "")
 	fs.IntVar(&o.thresholds.StaleDays, "stale-days", 30, "")
 	fs.IntVar(&o.thresholds.MaxAgeDays, "max-age-days", 90, "")
 	fs.IntVar(&o.thresholds.ExpiryDays, "expiry-days", 14, "")
 	fs.StringVar(&o.stateDir, "state-dir", "", "")
 	fs.BoolVar(&o.json, "json", false, "")
-	if err := fs.Parse(args[2:]); err != nil {
+	if err := fs.Parse(rest); err != nil {
 		return o, err
 	}
-	if fs.NArg() > 0 {
+	if o.selector == "" && fs.NArg() == 1 {
+		o.selector = fs.Arg(0)
+	} else if fs.NArg() > 0 {
 		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	// The upper bound keeps the value within a time.Duration.
@@ -77,6 +87,9 @@ type Env struct {
 // Run executes a command and returns the process exit code: 0 when the audit
 // ran (with or without findings), 1 on failure, 2 on bad usage.
 func Run(ctx context.Context, args []string, env Env) int {
+	if env.Getenv == nil {
+		env.Getenv = func(string) string { return "" }
+	}
 	opts, err := parse(args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -86,14 +99,29 @@ func Run(ctx context.Context, args []string, env Env) int {
 		_, _ = fmt.Fprintf(env.Stderr, "provaud: %v\n%s", err, usage)
 		return 2
 	}
-	if err := runAudit(ctx, opts, env); err != nil {
+	targets, fromConfig, err := config.LoadOrImplicit(opts.configPath, env.Getenv)
+	if err != nil {
+		_, _ = fmt.Fprintln(env.Stderr, "provaud:", err)
+		return 1
+	}
+	selected, err := config.Select(targets, fromConfig, opts.selector)
+	if err != nil {
+		if errors.Is(err, config.ErrUnknownTarget) && !fromConfig {
+			_, _ = fmt.Fprintf(env.Stderr, "provaud: %v\n%s", err, usage)
+			return 2
+		}
+		_, _ = fmt.Fprintln(env.Stderr, "provaud:", err)
+		return 1
+	}
+	multi := opts.selector == "" || len(selected) > 1
+	if err := runAudit(ctx, opts, selected, multi, env); err != nil {
 		_, _ = fmt.Fprintln(env.Stderr, "provaud:", err)
 		return 1
 	}
 	return 0
 }
 
-func runAudit(ctx context.Context, opts options, env Env) (err error) {
+func runAudit(ctx context.Context, opts options, targets []config.Target, multi bool, env Env) (err error) {
 	path, err := logging.Path(env.Getenv)
 	if err != nil {
 		return err
@@ -119,16 +147,35 @@ func runAudit(ctx context.Context, opts options, env Env) (err error) {
 	if err != nil {
 		return err
 	}
-	audit, target := app.AuditOpenRouter, config.OpenRouter()
-	if opts.provider == "anthropic" {
-		audit, target = app.AuditAnthropic, config.Anthropic()
+	if !multi {
+		report, err := app.AuditTarget(ctx, targets[0], opts.thresholds, o)
+		if err != nil {
+			return err
+		}
+		if opts.json {
+			return writeJSON(env.Stdout, report)
+		}
+		return writeText(env.Stdout, report)
 	}
-	report, err := audit(ctx, target, opts.thresholds, o)
-	if err != nil {
-		return err
-	}
+
+	multiReport := app.AuditTargets(ctx, targets, opts.thresholds, o)
 	if opts.json {
-		return writeJSON(env.Stdout, report)
+		if err := writeMultiJSON(env.Stdout, multiReport); err != nil {
+			return err
+		}
+	} else {
+		if err := writeMultiText(env.Stdout, multiReport); err != nil {
+			return err
+		}
 	}
-	return writeText(env.Stdout, report)
+	failed := 0
+	for _, res := range multiReport.Targets {
+		if res.Error != "" {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d targets failed", failed, len(multiReport.Targets))
+	}
+	return nil
 }

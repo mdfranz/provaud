@@ -27,15 +27,38 @@ func TestSecretNeverPrints(t *testing.T) {
 	}
 }
 
-func TestResolve(t *testing.T) {
+func TestValidateRefAndResolve(t *testing.T) {
 	env := func(k string) string { return map[string]string{"SET": " v \n"}[k] }
+	if err := ValidateRef("env://SET"); err != nil {
+		t.Fatalf("ValidateRef valid: %v", err)
+	}
 	if s, err := Resolve("env://SET", env); err != nil || s.Reveal() != "v" {
 		t.Fatalf("got %q, %v", s.Reveal(), err)
 	}
-	for _, ref := range []string{"env://UNSET", "gcp-sm://x", "sk-EXAMPLE-literal"} {
-		_, err := Resolve(ref, env)
-		if err == nil || strings.Contains(err.Error(), "EXAMPLE") {
-			t.Errorf("Resolve(%q) = %v", ref, err)
+	for _, ref := range []string{"env://UNSET"} {
+		if err := ValidateRef(ref); err != nil {
+			t.Errorf("ValidateRef(%q) = %v", ref, err)
+		}
+		if _, err := Resolve(ref, env); err == nil {
+			t.Errorf("Resolve(%q) = nil, want error", ref)
+		}
+	}
+	for _, ref := range []string{
+		"",
+		"gcp-sm://projects/p/secrets/s/versions/latest",
+		"aws-sm://arn:aws:secretsmanager:region:account:secret:name",
+		"sk-EXAMPLE-literal",
+		"env://sk-EXAMPLE-literal",
+		"env://",
+		"BAD://SET",
+		"http://example.com://sk-EXAMPLE-literal",
+	} {
+		errV := ValidateRef(ref)
+		_, errR := Resolve(ref, env)
+		for _, err := range []error{errV, errR} {
+			if err == nil || strings.Contains(err.Error(), "EXAMPLE") {
+				t.Errorf("ref %q: unexpected error %v", ref, err)
+			}
 		}
 	}
 }

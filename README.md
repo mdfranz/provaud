@@ -18,10 +18,13 @@ export ANTHROPIC_ADMIN_KEY=...
 go run ./cmd/provaud audit anthropic
 ```
 
+Run `provaud audit` without a provider name to audit all configured targets (or all providers whose default environment variables are set when no config file is present).
+
 ## Flags
 
 | Flag | Default | Meaning |
 | :--- | :--- | :--- |
+| `--config FILE` | `$XDG_CONFIG_HOME/provaud/config.json` (if present) | JSON config file defining targets (`env://` secret references only) |
 | `--stale-days N` | 30 | Flag keys idle for more than N days |
 | `--max-age-days N` | 90 | Flag keys created more than N days ago |
 | `--expiry-days N` | 14 | Flag keys expiring within N days |
