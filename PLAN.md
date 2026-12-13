@@ -9,7 +9,8 @@
 > 3. **What APIs are available** across all four providers, including quirks and gaps.
 > 4. **Go architecture guardrails** (drawing from [`mdfranz/bskyban`](https://github.com/mdfranz/bskyban)) so nothing blocks adding an MCP server later.
 > 5. **API key management** for `provaud`'s own credentials.
-> 6. **Pre-implementation verification backlog and open decisions.**
+> 6. **State database and local logging.**
+> 7. **Pre-implementation verification backlog and open decisions.**
 >
 > **Explicitly deferred:** CLI subcommands/flags, interactive TUI views, remediation write flows, MCP tool schemas/transport, and external alerting/scheduling.
 
@@ -42,7 +43,7 @@ Rather than dumping raw vendor JSON, `provaud` will normalize collected data int
   * **Over-privileged / excess admin credentials:** How many OpenAI `sk-admin-...` keys, Anthropic Console Admin keys (especially keys holding `read:compliance_review_items` or `write:compliance_review_cases`), Anthropic Compliance Access Keys with `read:compliance_user_data` / `delete:compliance_user_data`, Doubleword `purpose == platform` keys, or org-scoped OpenRouter management keys exist?
   * **Secret-scanner correlation:** Safe prefix/suffix hints (`key_hint`) allow matching leaked secrets found in repos/logs without handling raw secret values.
 * **Normalized fields:**
-  `provider`, `key_id`, `name`, `key_hint`, `key_class` (`inference` | `admin` | `platform` | `management` | `compliance`), `container_id` (nullable for org-scoped keys), `owner_id` / `created_by`, `status` (`active` | `disabled` | `expired` | `inactive`), `created_at`, `last_used_at`, `last_used_source` (`direct` | `inferred` | `unavailable`), `expires_at`, `spend_limit_usd`, `limit_reset`, `scopes[]`, `model_access`, `tags[]`.
+  `target`, `provider`, `org_id`, `key_id`, `name`, `key_hint`, `key_class` (`inference` | `admin` | `platform` | `management` | `compliance`), `container_id` (nullable for org-scoped keys), `owner_id` / `created_by`, `status` (`active` | `disabled` | `expired` | `inactive`), `created_at`, `last_used_at`, `last_used_source` (`direct` | `inferred` | `unavailable`), `expires_at`, `spend_limit_usd`, `limit_reset`, `scopes[]`, `model_access`, `tags[]`.
 * **Provider nuances & blind spots:**
   * **Anthropic** `/v1/organizations/api_keys` does not return `last_used_at` (`live`); `last_used_at` must be inferred from `/analytics/usage` grouped by `api_key_id` (Console orgs only, `untested`) or marked `unavailable`.
   * **OpenRouter** `last_used_at == null` means no usage recorded since the end of 2025 (if `usage > 0`, it was used prior to that cutoff). `/api/v1/keys` also omits management keys (`live`), so management keys require console review.
@@ -55,10 +56,10 @@ Rather than dumping raw vendor JSON, `provaud` will normalize collected data int
   * **Offboarding & orphan blast radius:** Which active keys belong to departed users or service accounts? (On Anthropic, removing a user stops personal keys from working, whereas service-account and workspace keys remain active.)
   * **Privilege & onboarding hygiene:** Who holds `owner`/`admin` roles, and are there stale pending invites (e.g., Anthropic invites expire after 21 days)?
 * **Normalized fields:**
-  * `organization`: `provider`, `org_id`, `name`.
-  * `container`: `provider`, `container_id`, `name`, `is_default`, settings flags (e.g., OpenRouter `include_byok_in_budgets`).
-  * `principal`: `provider`, `principal_id`, `principal_type` (`user` | `service_account`), `email`, `role`, `status`.
-  * `invite`: `provider`, `invite_id`, `email`, `role`, `status`, `created_at`, `expires_at`.
+  * `organization`: `target`, `provider`, `org_id`, `name`.
+  * `container`: `target`, `provider`, `org_id`, `container_id`, `name`, `is_default`, settings flags (e.g., OpenRouter `include_byok_in_budgets`).
+  * `principal`: `target`, `provider`, `org_id`, `principal_id`, `principal_type` (`user` | `service_account`), `email`, `role`, `status`.
+  * `invite`: `target`, `provider`, `org_id`, `invite_id`, `email`, `role`, `status`, `created_at`, `expires_at`.
 * **Provider nuances & blind spots:**
   * **OpenRouter** requires enumerating workspaces and querying `/api/v1/keys` per `workspace_id`; an org-scoped key calling `/keys` without `workspace_id` sees only the default workspace.
   * **Doubleword** `/users/current` `roles` (`StandardUser`, `BatchAPIUser`) does not indicate org ownership; org member listing for orphan checks is `untested`.
@@ -69,7 +70,7 @@ Rather than dumping raw vendor JSON, `provaud` will normalize collected data int
   * **Unbounded spend exposure:** If a key leaks today, is there a hard cap? Flag OpenRouter keys where `limit == null` (or `include_byok_in_limit == false` when BYOK is active), Doubleword inference keys with `spend_limit == null`, and OpenAI orgs/projects lacking `spend_limit` or `spend_alerts`.
   * **Budget & rate-limit coverage:** Are per-workspace budgets (OpenRouter), per-member spend limits (Claude Enterprise), and project/workspace rate limits configured?
 * **Normalized fields:**
-  `provider`, `scope_level` (`org` | `container` | `principal` | `api_key`), `scope_id`, `limit_usd`, `remaining_usd`, `reset_interval`, `enforcement_status`, `alerts_enabled`, `includes_byok`, `rate_limits[]`.
+  `target`, `provider`, `org_id`, `scope_level` (`org` | `container` | `principal` | `api_key`), `scope_id`, `limit_usd`, `remaining_usd`, `reset_interval`, `enforcement_status`, `alerts_enabled`, `includes_byok`, `rate_limits[]`.
 * **Provider nuances & blind spots:**
   * **Anthropic** has no per-key spend limit field in `/api_keys`; spend limits are an Enterprise per-member feature, and workspace limits are reviewed in Console.
   * **OpenAI** `GET /v1/organization/spend_limit` reports `threshold_amount` in cents; project-level `/spend_limit` is `unverified`.
@@ -81,8 +82,8 @@ Rather than dumping raw vendor JSON, `provaud` will normalize collected data int
   * **Unfamiliar source / leak detection:** Identify unexpected `country`, `origin`, or `app` values per key on OpenRouter `/analytics/query` (`live`) or unexpected `inference_geo` on Anthropic (`docs`).
   * **Anomalous usage & spend spikes:** Track per-key/per-container daily token and USD cost trends to pinpoint when unexpected usage started.
 * **Normalized fields:**
-  * `usage_cost_bucket`: `bucket_start`, `bucket_width`, `provider`, `container_id`, `api_key_id`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `request_count`, `cost_usd`.
-  * `usage_source`: `bucket_start`, `provider`, `api_key_id` (or key name), `country`, `origin`, `app`, `inference_geo`, `request_count`.
+  * `usage_cost_bucket`: `bucket_start`, `bucket_width`, `target`, `provider`, `org_id`, `container_id`, `api_key_id`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `request_count`, `cost_usd`.
+  * `usage_source`: `bucket_start`, `target`, `provider`, `org_id`, `api_key_id` (or key name), `country`, `origin`, `app`, `inference_geo`, `request_count`.
 * **Provider nuances & blind spots:**
   * **Anthropic** `/analytics/cost` returns `cost.amount` as a decimal string **in cents** (divide by 100 for USD) and `list_amount` pre-discount; data lags 4–24 hours; `1m`/`1h`/`1d` buckets have max 31-day span (24h for `1m`) and 365-day lookback; `api_key_id` grouping works on Console orgs only.
   * **OpenRouter** `/analytics/query` returns key **names** (not hashes) in `api_key_id`, so unique key names are an operational prerequisite; `country` and `origin` queries max out at 31 days per call; no IP address or device dimension exists; `app` and `origin` are likely client-supplied and spoofable (leads, not proof).
@@ -95,8 +96,8 @@ Rather than dumping raw vendor JSON, `provaud` will normalize collected data int
   * **Audit trail blind spots (first-class findings):** Explicitly surface when OpenAI audit logging is disabled (no backfill), Anthropic Compliance API is disabled (`compliance_settings`), or a provider lacks an audit log API entirely (OpenRouter, Doubleword).
   * **Self-audit of the audit credential:** Record what credential type, prefix, and scopes `provaud` itself ran with—flagging over-privileged audit tokens (e.g., Anthropic Console Admin keys carrying `read:compliance_review_items` or `write:compliance_review_cases`, or Doubleword non-read-only Platform keys).
 * **Normalized fields:**
-  * `audit_event`: `event_id`, `timestamp`, `provider`, `event_type`, `actor` (`id`, `type`, `email`, `ip_address`, `user_agent`), `resource` (`type`, `id`), `container_id`, `scopes[]`.
-  * `audit_posture`: `provider`, `audit_log_enabled`, `coverage_gaps[]`, `audit_credential_type`, `audit_credential_read_only`, `audit_credential_scopes[]`.
+  * `audit_event`: `event_id`, `timestamp`, `target`, `provider`, `org_id`, `event_type`, `actor` (`id`, `type`, `email`, `ip_address`, `user_agent`), `resource` (`type`, `id`), `container_id`, `scopes[]`.
+  * `audit_posture`: `target`, `provider`, `org_id`, `audit_log_enabled`, `coverage_gaps[]`, `audit_credential_type`, `audit_credential_read_only`, `audit_credential_scopes[]`.
 * **Provider nuances & blind spots:**
   * **Anthropic** Compliance Activity Feed logs `compliance_api_accessed` for successful calls (`live`), whereas refused 403 calls were not observed shortly afterward (`live`) and some calls leave no activity (`docs`), so absence of events does not prove non-use.
 
@@ -205,7 +206,7 @@ Rather than dumping raw vendor JSON, `provaud` will normalize collected data int
 
 ## 4. Go Architecture Guardrails (MCP-Ready Without Scoping MCP Yet)
 
-The Go implementation should borrow the clean, dependency-light structure of [`mdfranz/bskyban`](https://github.com/mdfranz/bskyban) so that adding a future MCP front end (`internal/mcp`) requires zero rewrites of collection, normalization, or audit logic. *(Note: `https://github.com/mdfranz/gdocs-go-mcp` was not publicly accessible on GitHub during planning; any specific conventions from it can be folded in once shared.)*
+The Go implementation should borrow the clean, dependency-light structure of [`mdfranz/bskyban`](https://github.com/mdfranz/bskyban) so that adding a future MCP front end (`internal/mcp`) requires zero rewrites of collection, normalization, or audit logic. Local logging follows `mdfranz/gdocs-go-mcp` (§6.2).
 
 ### 4.1 Strict Downward Package Layering
 
@@ -221,7 +222,7 @@ cmd/provaud
         │
         ├──▶ internal/config  # Target definitions (§5)
         ├──▶ internal/secrets # Secret reference resolvers (env first)
-        ├──▶ internal/store # Atomic JSON snapshots + append-only JSONL run/audit log
+        ├──▶ internal/store # Snapshots + run/request records (JSONL first, SQLite later; §6)
         └──▶ internal/provider
                ├── internal/provider/openai
                ├── internal/provider/anthropic
@@ -229,7 +230,7 @@ cmd/provaud
                └── internal/provider/doubleword
                      │
                      ▼
-               internal/model, internal/telemetry, internal/sanitize
+               internal/model, internal/logging, internal/telemetry, internal/sanitize
 ```
 
 ### 4.2 Design Constraints That Keep Future MCP Unblocked
@@ -253,9 +254,9 @@ cmd/provaud
 5. **Referenced credentials with preflight validation (see §5):**
    Resolve keys through secret references (environment variables first); never write credentials to snapshots or logs. Validate key prefixes/types before auditing (e.g., distinguish Anthropic `sk-ant-admin01-` vs. `sk-ant-api01-`; keep `DOUBLEWORD_PLATFORM_KEY` separate from `DW_API_KEY`).
 6. **Atomic local snapshots & append-only run log (`internal/store`):**
-   Mirror `bskyban`'s atomic temp-file + rename for point-in-time snapshots (enabling Doubleword silent-deletion diffs and OpenRouter change tracking) and append-only JSONL for execution/audit logs.
-7. **Hermetic tests & optional OpenTelemetry:**
-   Build `httptest`-based fake provider servers (mirroring `bskyban`'s `internal/testpds`) so `go test -race ./...` makes zero external network calls. Include optional OTLP/HTTP trace export (`internal/telemetry`) gated on `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`.
+   Mirror `bskyban`'s atomic temp-file + rename for point-in-time snapshots (enabling Doubleword silent-deletion diffs and OpenRouter change tracking) and append-only JSONL for run records until the SQLite database replaces it (§6.1).
+7. **Hermetic tests & deferred OpenTelemetry:**
+   Build `httptest`-based fake provider servers (mirroring `bskyban`'s `internal/testpds`) so `go test -race ./...` makes zero external network calls. OTLP export is deferred for now, keeping `internal/telemetry` as a future hook.
 8. **Untrusted remote metadata sanitization:**
    Provider-returned key names, descriptions, origins, and error strings may contain control sequences or untrusted text; sanitize at decode/display boundaries (mirroring `bskyban`'s `internal/termtext`).
 
@@ -348,9 +349,45 @@ No cloud provider interfaces or stubs are built now.
 
 ---
 
-## 6. Pre-Implementation Verification Backlog & Open Decisions
+## 6. State Database & Local Logging
 
-### 6.1 Live API Verification Backlog (Before Writing Provider Clients)
+The two serve different purposes: the database is the durable record of what `provaud` did; the log is for developing and debugging it.
+
+### 6.1 State Database (Eventual, SQLite)
+
+* **Purpose:** record every request `provaud` makes to a provider API, grouped by run. This is `provaud`'s own activity, separate from the `audit_event` records collected from providers (§2.5).
+* **Driver:** prefer a pure-Go driver (e.g., `modernc.org/sqlite`) so builds need no cgo.
+* **Location:** `$XDG_STATE_HOME/provaud/` (default `~/.local/state/provaud/`), overridable with `PROVAUD_DB`; file mode `0600`.
+* **Initial tables:**
+
+| Table | Columns |
+| :--- | :--- |
+| `runs` | `run_id`, `started_at`, `finished_at`, `version`, `outcome` |
+| `requests` | `run_id`, `target`, `provider`, `org_id`, `started_at`, `method`, `host`, `path`, `params`, `attempt`, `status_code`, `duration_ms`, `response_bytes`, `error_code` |
+
+* **Never stored:** request or response headers, credentials, or response bodies.
+* **`requests.params` PII boundary:** `requests.params` stores raw query parameters locally (which may include PII such as `actor_emails[]`) and is protected by the `0600` local-only database boundary.
+* **One capture point:** requests are recorded by a shared `http.RoundTripper` that provider clients use, so no provider can skip it and each retry is its own row.
+* **Behind an interface:** `internal/store` is the only package that imports SQL. Schema changes are versioned migrations from the first release.
+* **Until it exists:** runs are recorded in the append-only JSONL log, which the database then replaces.
+
+### 6.2 Local Logging (Initial)
+
+Follow the pattern in `gdocs-go-mcp` (`internal/gdocs/logging`):
+
+* `log/slog` JSON records appended to a local file under a `0700` directory, created with mode `0600`.
+* `PROVAUD_LOG_PATH` (default `$XDG_STATE_HOME/provaud/provaud.log`, or `~/.local/state/provaud/provaud.log`, matching §6.1) and `PROVAUD_LOG_LEVEL` (`debug`, `info` default, `warn`, `error`).
+* Nothing is logged to stdout, which stays free for command output and a future MCP stdio transport.
+* Static messages with variable detail in attributes. Every record carries `run_id`, plus `target` where one applies, so log lines match database rows.
+* `debug` may include request parameters and response previews to aid development. These can contain emails and key hints, so they stay local. Headers and credentials are never logged at any level.
+* **OTLP export is deferred for now:** `slog` writes to the local file only (keep `debug` records and response previews excluded if OTLP export is added later).
+* Add `*.log` and database files to `.gitignore` when code lands.
+
+---
+
+## 7. Pre-Implementation Verification Backlog & Open Decisions
+
+### 7.1 Live API Verification Backlog (Before Writing Provider Clients)
 
 1. **Anthropic (highest value, partial live access already exists):**
    * Test `GET /v1/organizations/analytics/usage` and `/analytics/cost` with `anthropic-beta: analytics-usage-cost-2026-08-24` and `group_by[]=api_key_id` to verify inferring `last_used_at` and cent-string cost normalization.
@@ -358,18 +395,38 @@ No cloud provider interfaces or stubs are built now.
    * If a Claude Enterprise Compliance Access Key (`sk-ant-api01-`) is available, verify `GET /v1/compliance/organizations`.
 2. **OpenAI (currently 0 live checks):**
    * Verify `GET /v1/organization/users`, project key fields (`status`, `expires_at`, `spend_limit`) and pagination params, `GET /v1/organization/projects/{project_id}/spend_limit`, `request_count` field name on `/usage/completions`, and `/costs` `group_by=api_key_id`.
+   * Verify how to resolve the organization ID reached by an Admin key (e.g., org metadata endpoint or `OpenAI-Organization` response header, needed for §5.5 Rule 2).
    * Confirm read-only Admin key permission scope behavior (whether writes return `403`).
 3. **OpenRouter:**
    * Verify `GET /api/v1/organization/members`, `/organization/settings`, `/workspaces/{ref}/budgets`, `/credits`, and `/activity` with a Read Only management key.
+   * Verify how to resolve the org/workspace identity reached by a Management key (e.g., `GET /api/v1/key`, `/api/v1/organization/settings`, or `/api/v1/workspaces`, needed for §5.5 Rule 2).
    * Record the exact management key prefix for preflight validation.
 4. **Doubleword:**
    * Check whether an organization member listing endpoint exists in `dwctl` / hosted API for orphan key detection.
    * Confirm non-owner Platform key visibility and whether `GET /admin/api/v1/models` updates `last_used`.
 
-### 6.2 Open Design Decisions for Next Planning Pass
+### 7.2 Open Design Decisions for Next Planning Pass
 
-* **MVP v1 cutline:** Which providers and domains ship first (e.g., Key Inventory + Posture + Snapshot Diffs across OpenRouter, Anthropic, and Doubleword first, or all four providers together)?
+* **MVP v1 cutline:** Decided, see §8.
 * **Config file:** Format (JSON needs only the standard library; YAML/TOML need a dependency) and default location.
-* **Snapshot & state storage format:** Per-target directory layout and retention for point-in-time snapshots (e.g., XDG state dir vs. explicit `--state-dir`).
+* **Snapshot & state storage:** Per-target directory layout (XDG state dir vs. explicit `--state-dir`), whether snapshots move into SQLite, and retention for snapshots, request records, and logs.
 * **Policy thresholds & configuration:** Where stale-day thresholds, rotation max-age, expected OpenRouter origins/countries, and allowlisted admin keys live (CLI flags vs. YAML/TOML/JSON policy file).
 * **Output formats:** JSON schema for machine consumption / future MCP parity vs. human-readable terminal summary.
+
+---
+
+## 8. MVP v1: OpenRouter Key Audit
+
+One command, `provaud audit openrouter`, lists every API key in every workspace, flags risky ones, and reports changes since the previous run. It runs with `OPENROUTER_MANAGEMENT_KEY` set and **no config file**. It only reads.
+
+**In scope**
+
+* Collection: `GET /api/v1/workspaces`, then `GET /api/v1/keys` per workspace with `include_disabled` and `include_expired`.
+* Key scope: a workspace-scoped management key gets `403` on `/api/v1/workspaces` and `/api/v1/credits` but can call `/api/v1/keys` (`live`). In that case collect the key's own workspace and report partial coverage in the output and the snapshot. Never compare a partial-scope snapshot with an organization-wide one. Full coverage needs an organization-scoped key.
+* Checks: no expiry; no spend limit; BYOK usage not counted against the limit; stale; older than the rotation age; expired or disabled (cleanup); duplicate key names.
+* Thresholds are command-line flags: `--stale-days` (default 30) and `--max-age-days` (default 90).
+* Snapshots: save each successful run and report new, vanished, and changed keys. A partial collection is never saved or diffed. `--state-dir` overrides the default under `$XDG_STATE_HOME/provaud/`.
+* Output: terminal table, or `--json`. Both state the blind spots (management keys are not listed; there is no audit log).
+* Standard library only, redacted secrets, local JSONL log (§6.2), tests against a fake server.
+
+**Deferred:** source analytics (`country`, `app`, `origin`), budgets, members, organization settings, credits, config file, multiple targets, SQLite, MCP, TUI, remediation writes, and the other providers.
