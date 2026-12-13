@@ -2,7 +2,7 @@
 
 A technical reference for querying control-plane, key inventory, usage, and audit endpoints across **OpenAI**, **Anthropic**, and **OpenRouter** using least-privilege, read-only administrative credentials. **Doubleword** is covered separately in section 5, limited to key security (it has no read-only credential).
 
-> **Validation status (reviewed 2026-12-12 against provider docs).** Anthropic claims were checked directly against platform.claude.com docs. OpenAI and OpenRouter claims were checked via fetched doc pages, some of them truncated or summarized. Items marked **(unverified)** could not be confirmed and should be tested against a live account before being relied on. Items marked **(live)** were observed on 2026-12-13 UTC; for Anthropic, with a Console Admin API key only (see section 7).
+> **Validation status (reviewed 2026-12-12 against provider docs).** Anthropic claims were checked directly against platform.claude.com docs. OpenAI and OpenRouter claims were checked via fetched doc pages, some of them truncated or summarized. Items marked **(unverified)** could not be confirmed and should be tested against a live account before being relied on. Items marked **(live)** were observed on 2026-12-13 UTC: for Anthropic with a Console Admin API key only (see section 7), and for OpenAI with a Read-Only Admin API key (see section 8).
 
 ---
 
@@ -17,9 +17,10 @@ Each provider separates **management/compliance credentials** from standard infe
   * Choose the permissions the integration needs. For audit logs, set **Audit Logs Scope = Read**. A named "Read only" preset / "Custom" mode is **(unverified)**; endpoints document `organization.read` / `organization.write` requirements.
   * Set an explicit expiration. The API (`POST /organization/admin_api_keys`) accepts `expires_in_seconds` from 1 to 31,536,000 (365 days); omitting it creates a non-expiring key. UI limits are **(unverified)**.
 * **Operational Notes:**
+  * `GET /v1/models` with the Admin key returned `403` (`Missing scopes: api.model.read`) **(live)**, confirming Admin keys cannot call standard inference/model endpoints.
   * The secret `value` is shown only on creation and cannot be recovered.
-  * Whether permissions can be edited after creation is **(unverified)**.
-  * Audit logging must be enabled once: *Data controls → Data retention → Audit logging → Enable*. It cannot be disabled afterwards without OpenAI Support. Audit data is only available once enabled (backfill of earlier events is not documented). There is no fixed retention period (best effort), so export logs if you need retention.
+  * Whether permissions can be edited after creation is **(unverified)** (UI-only).
+  * Audit logging must be enabled once: *Data controls → Data retention → Audit logging → Enable*. It cannot be disabled afterwards without OpenAI Support. Audit data is only available once enabled (backfill of earlier events is not documented). There is no fixed retention period (best effort), so export logs if you need retention. Behavior when audit logging is disabled was not tested **(unverified)**.
 
 ### Anthropic
 Anthropic has **two distinct key types** relevant to auditing, created in different places:
@@ -65,13 +66,13 @@ Anthropic has **two distinct key types** relevant to auditing, created in differ
 
 | Category | Method & Endpoint | Purpose & Key Query Parameters |
 | :--- | :--- | :--- |
-| **Control-Plane Audit** | `GET /v1/organization/audit_logs` | Stream of ~150 control-plane event types (`api_key.created`, `api_key.deleted`, `user.added`, `project.updated`, `login.succeeded`, etc.). Params: `event_types[]`, `actor_ids[]`, `actor_emails[]`, `project_ids[]`, `resource_ids[]`, `effective_at` (`gt`/`gte`/`lt`/`lte`, Unix seconds), `after`, `before`, `limit` (1–100, default 20), `tenant_only`. |
-| **Organization & Users** | `GET /v1/organization/users` **(unverified)**<br>`GET /v1/organization/invites`<br>`GET /v1/organization/admin_api_keys` | Org members, pending invites, and Admin API keys (including `last_used_at`, `expires_at`, `owner`, `redacted_value`). |
-| **Projects & Rate Limits** | `GET /v1/organization/projects`<br>`GET /v1/organization/projects/{project_id}/rate_limits` | Projects and per-project model rate limits. |
-| **API Key Inventory** | `GET /v1/organization/projects/{project_id}/api_keys`<br>`GET /v1/organization/projects/{project_id}/service_accounts` | Project API keys with `redacted_value`, `created_at`, `last_used_at`, `owner`, and (unverified) `status`, `expires_at`, `spend_limit`. List params (unverified): `after`, `limit`, `status`, `owner_project_access`. |
-| **Budgets & Alerts** | `GET /v1/organization/spend_limit`<br>`GET /v1/organization/projects/{project_id}/spend_limit` (unverified)<br>`GET /v1/organization/spend_alerts` | Hard spend limit (`threshold_amount` in cents, `currency`, `interval: month`, `enforcement.status`) and spend alerts. |
-| **Usage Telemetry** | `GET /v1/organization/usage/{completions,embeddings,images,moderations,audio_speeches,audio_transcriptions,vector_stores,code_interpreter_sessions,file_search_calls,web_search_calls}` | Time-bucketed (`1m`, `1h`, `1d`) metrics. Params: `start_time`, `end_time`, `bucket_width`, `project_ids`, `api_key_ids`, `user_ids`, `models`, `group_by`. `group_by` values vary per endpoint (e.g. completions: `project_id`, `user_id`, `api_key_id`, `model`, `batch`, `service_tier`). |
-| **Cost Telemetry** | `GET /v1/organization/costs` | Daily USD spend. `group_by` includes `project_id` and `line_item` (and, unverified, `api_key_id`). |
+| **Control-Plane Audit** | `GET /v1/organization/audit_logs` | Stream of ~150 control-plane event types (`api_key.created`, `login.succeeded`, `role.updated`, `role.bound_to_resource`, etc.) **(live)**. Params: `event_types[]`, `actor_ids[]`, `actor_emails[]`, `project_ids[]`, `resource_ids[]`, `effective_at` (`gte` live; `gt`/`lt`/`lte` docs), `after`, `before`, `limit` (1–100, default 20), `tenant_only`. **Returned newest-first; pass `before=<last_id>` (not `after`) to walk older pages (live; differs from the reference, and the end-of-history `has_more` signal is unverified).** |
+| **Organization & Users** | `GET /v1/organization` **(live)**<br>`GET /v1/organization/users` **(live)**<br>`GET /v1/organization/invites` **(live)**<br>`GET /v1/organization/admin_api_keys` **(live)** | Org metadata (`id` `org-...`, `name`, `title`, `personal`), members (`user-...`, `role`), invites (including `accepted`, `expires_at`, `accepted_at`), and Admin API keys (`last_used_at`, `expires_at`, `owner`, `redacted_value`). **Caveat (live):** `/admin_api_keys` also returned project keys (`sk-proj-...`) that overlap `/projects/{project_id}/api_keys?status=all` and return `404` on `/admin_api_keys/{id}`; filter/deduplicate them. |
+| **Projects & Rate Limits** | `GET /v1/organization/projects` **(live)**<br>`GET /v1/organization/projects/{project_id}/rate_limits` **(live)** | Projects (supports `include_archived=true`) and per-project model rate limits (`rl-...`, `max_requests_per_1_minute`, `max_tokens_per_1_minute`, `max_images_per_1_minute`, `batch_1_day_max_input_tokens`; paginates via `after=<last_id>`). |
+| **API Key Inventory** | `GET /v1/organization/projects/{project_id}/api_keys` **(live)**<br>`GET /v1/organization/projects/{project_id}/service_accounts` **(live empty list)** | Project API keys with `redacted_value` (`sk-proj-...`), `created_at`, `last_used_at`, `expires_at`, `deleted_at`, `status` (`active` / `inactive`), `spend_limit` (nullable), `owner_project_access`, `owner.user` **(live)**. Params **(live)**: `after`, `limit`, `status` (`active`, `inactive`, `all`), `owner_project_access` (`active`, `inactive`, `any`). Omitting `status` omits deleted `inactive` keys. For the broadest retained inventory pass both `status=all&owner_project_access=any`: owner access is a separate filter, and omitting it applies membership-based visibility rules, so `status=all` alone can miss keys whose owners lost project access. Keys whose owner or redacted value is no longer retained are omitted even then (docs, not observed). Service account item fields remain **(unverified)**. |
+| **Budgets & Alerts** | `GET /v1/organization/spend_limit` **(live 404 when unset)**<br>`GET /v1/organization/projects/{project_id}/spend_limit` **(live 404 when unset)**<br>`GET /v1/organization/spend_alerts` **(live)** | Org and project spend-limit endpoints both return `404` (`code: "not_found"`) when no limit is configured (configured `200` payload **(unverified)**). Spend alerts return `threshold_amount` (int), `currency` (`"USD"`), `interval` (`"month"`), `notification_channel`. |
+| **Usage Telemetry** | `GET /v1/organization/usage/{completions,embeddings,images,moderations,audio_speeches,audio_transcriptions,vector_stores,code_interpreter_sessions,file_search_calls,web_search_calls}` | `/usage/completions` **(live)**: time-bucketed (`1m`, `1h`, `1d`) metrics, `page=<next_page>` pagination, `group_by=api_key_id` (joins project keys) and `group_by=model`. Request count field is **`num_model_requests`** **(live)**. Other usage sub-endpoints are from docs. |
+| **Cost Telemetry** | `GET /v1/organization/costs` **(live)** | Daily USD spend (`amount.value` float, `amount.currency: "usd"`), `page=<next_page>` pagination. `group_by` supports `project_id`, `line_item`, `user_id`, **`api_key_id`**, `api_source`, and `completion_window` **(live)**. |
 
 ---
 
@@ -138,11 +139,11 @@ When normalizing responses into a unified audit report, the following entities a
 | `key_hint` | `redacted_value` | `partial_key_hint` | `label` (prefix/suffix) | Safe correlation with secret scanners |
 | `container_id` | `project_id` | `scope.workspace_id` (`null` for organization-scoped keys) | `workspace_id` | Isolation boundary |
 | `owner_id` | `owner.user.id` / `owner.service_account.id` | `principal.user_id` / `principal.service_account_id` (`null` for workspace keys) | `creator_user_id` | Accountability & offboarding checks |
-| `status` | `status` (`active` / `inactive`) (unverified) | `status` | `disabled` (boolean) | Active vs. revoked state |
+| `status` | `status` (`active` / `inactive`, plus `deleted_at`) **(live)** | `status` | `disabled` (boolean) | Active vs. revoked state |
 | `created_at` | `created_at` (Unix epoch) | `created_at` | `created_at` (ISO-8601) | Key age calculation |
 | `last_used_at` | `last_used_at` (Unix epoch / `null`) | Not returned (live); inferred: latest `/analytics/usage` bucket for the `api_key_id` (join live; Console orgs only; unknown outside data coverage) | `last_used_at` (ISO-8601 / `null`; `null` means no usage since end of 2025) | Stale / unused key detection |
-| `expires_at` | `expires_at` (unverified on project keys; confirmed on Admin keys) | `expires_at` (`null` = non-expiring) | `expires_at` (ISO-8601 / `null`) | Non-expiring key detection |
-| `spend_limit_usd` | Project/org `spend_limit`; per-key `spend_limit` (unverified) | Enterprise per-member Spend Limits API; no per-key field found | `limit` + `limit_reset` | Unbounded spend exposure |
+| `expires_at` | `expires_at` (Unix epoch / `null` on both project and Admin keys, **live**) | `expires_at` (`null` = non-expiring) | `expires_at` (ISO-8601 / `null`) | Non-expiring key detection |
+| `spend_limit_usd` | Project/org `spend_limit` (`404` when unset, configured shape **unverified**); per-key `spend_limit` (`null` when unset, **live**) | Enterprise per-member Spend Limits API; no per-key field found | `limit` + `limit_reset` | Unbounded spend exposure |
 
 #### 2. Normalized Usage & Cost Record (`usage_cost_bucket`)
 All three support daily time-series aggregation, but request limits and units differ.
@@ -155,8 +156,8 @@ All three support daily time-series aggregation, but request limits and units di
 * **`input_tokens`:** `input_tokens` (OpenAI) / `uncached_input_tokens` (Anthropic; add cache fields for total input) / `prompt_tokens` (OpenRouter).
 * **`output_tokens`:** `output_tokens` (OpenAI/Anthropic) / `completion_tokens` (OpenRouter).
 * **`cached_tokens`:** `input_cached_tokens` (OpenAI), `cache_read_input_tokens` plus `cache_creation.*` (Anthropic), `cached_tokens` (OpenRouter).
-* **`request_count`:** requests in the bucket (`requests` on Anthropic and OpenRouter; OpenAI field name unverified).
-* **`cost_usd`:** billed USD. **Anthropic `cost.amount` is a decimal string in cents (6 decimals); divide by 100.** Anthropic also returns `list_amount` (pre-discount).
+* **`request_count`:** requests in the bucket (`num_model_requests` on OpenAI `/usage/completions`, **live**; `requests` on Anthropic and OpenRouter).
+* **`cost_usd`:** billed USD. OpenAI `/costs` returns `amount: {value, currency: "usd"}` as a numeric USD float **(live)**. **Anthropic `cost.amount` is a decimal string in cents (6 decimals); divide by 100.** Anthropic also returns `list_amount` (pre-discount).
 
 #### 3. Normalized Member / Principal Record (`principal`)
 * **`principal_id`:** `user-...` / `sa_...` (OpenAI), `user_...` / `svac_...` (Anthropic), member ID (OpenRouter)
@@ -407,3 +408,82 @@ The review endpoints were not called.
 
 * The `/api_keys` list has no `last_used_at`, so stale keys must be inferred from `/analytics/usage` (`group_by[]=api_key_id`, Console orgs only), and stale status stays unknown where the usage data does not cover the idle window.
 * `read:compliance_org_data` and `read:compliance_user_data` endpoints are unreachable with this key type.
+
+---
+
+## 8. OpenAI: Live Validation with a Read-Only Admin Key
+
+Observed on 2026-12-13 UTC with a Read-Only `sk-admin-...` Organization Admin key against an organization with audit logging enabled. Only read-only `GET` requests were sent.
+
+| Request | Result |
+| :--- | :--- |
+| `GET /v1/models` | `403` (`{"error": "... Missing scopes: api.model.read ..."}`) |
+| `GET /v1/organization` | `200` |
+| `GET /v1/organization/users?limit=5` | `200` |
+| `GET /v1/organization/invites?limit=5` | `200` |
+| `GET /v1/organization/admin_api_keys?limit=5` | `200` |
+| `GET /v1/organization/admin_api_keys/{key_id}` | `200` for real Admin keys; `404` (`API key is not a management key`) for `sk-proj-...` keys returned in the list |
+| `GET /v1/organization/projects?limit=5` (and `include_archived=true`) | `200` |
+| `GET /v1/organization/projects/{project_id}/service_accounts?limit=5` | `200` (empty list on tested org) |
+| `GET /v1/organization/projects/{project_id}/api_keys` | `200` (with `status=active\|inactive\|all` and `owner_project_access=active\|inactive\|any`) |
+| `GET /v1/organization/projects/{project_id}/rate_limits?limit=5` | `200` |
+| `GET /v1/organization/spend_limit` | `404` (`code: "not_found"`, `"No organization spend limit is configured."`) |
+| `GET /v1/organization/projects/{project_id}/spend_limit` | `404` (`code: "not_found"`, `"No project spend limit is configured."`) |
+| `GET /v1/organization/spend_alerts` | `200` |
+| `GET /v1/organization/usage/completions` | `200` |
+| `GET /v1/organization/costs` | `200` |
+| `GET /v1/organization/audit_logs` | `200` |
+
+### Organization identity (§5.5 Rule 2)
+
+* `GET /v1/organization` returns `{"object": "organization", "id": "org-...", "name": "<slug>", "title": "...", "description": "...", "personal": bool, "created_at": int}`.
+* Every `/v1/organization/*` response includes `openai-organization`, `openai-project`, `openai-processing-ms`, and `openai-version` headers. **Important:** the `openai-organization` header contains the organization `name` (slug), **not** the `org-...` `id`. Use `GET /v1/organization` `.id` (which also matches `organization_id` in `/costs` rows) as the canonical `org_id`.
+
+### Admin API keys (`GET /v1/organization/admin_api_keys`)
+
+* List pagination uses `limit` + `after=<last_id>` with `first_id`, `last_id`, and `has_more` (disjoint pages verified).
+* **Project key overlap:** `/v1/organization/admin_api_keys` returned **both** real Admin keys and project keys (`redacted_value` starting with `sk-proj-...`). Every `sk-proj-...` item returned by `/admin_api_keys` overlapped with `/projects/{project_id}/api_keys?status=all` (including both active and inactive keys) and returned `404` (`API key is not a management key`) on `GET /v1/organization/admin_api_keys/{key_id}`. Real Admin keys were disjoint from project keys and returned `200` on `/admin_api_keys/{key_id}`. Implementers must filter or deduplicate project keys out of `/admin_api_keys` so they are not double-counted or misclassified as Admin keys.
+* **Redacted value format:** Real Admin keys returned `redacted_value` starting with `sk-admin` immediately followed by `*` masking (e.g., `sk-admin***...***XXXX`, with no hyphen after `admin`), even though the secret itself uses the `sk-admin-` prefix.
+* **Item fields:** `id` (`key_...`), `object` (`organization.admin_api_key`), `name`, `redacted_value`, `created_at` (Unix sec), `last_used_at` (Unix sec or `null`), `expires_at` (Unix sec or `null`), `owner` (flat `{type, id, name, role, created_at}` — unlike project keys, `owner` has no nested `user` wrapper or `email`).
+
+### Project API keys (`GET /v1/organization/projects/{project_id}/api_keys`)
+
+* **Observed item fields:** `id` (`key_...`), `object` (`organization.project.api_key`), `name`, `redacted_value` (`sk-proj-...`), `status` (`active` or `inactive`), `created_at`, `last_used_at` (Unix sec or `null`), `expires_at` (Unix sec or `null`), `deleted_at` (Unix sec or `null`), `spend_limit` (`null` when unset; configured object shape not observed), `owner_project_access` (`active`), and `owner` (`{type: "user", user: {id, name, email, role, created_at}}`).
+* **Filter values (`400 invalid_value` on unsupported strings):**
+  * `status` accepts `'active'`, `'inactive'`, and `'all'`.
+  * `owner_project_access` accepts `'active'`, `'inactive'`, and `'any'` (not booleans).
+* **Default `status` behavior:** Omitting `status` returns `active` keys **plus** expired non-deleted `inactive` keys (`deleted_at == null`), while omitting deleted `inactive` keys (`deleted_at != null`). Passing `status=all` returns the exact union of `status=active` and `status=inactive` (including deleted keys).
+* **Broadest retained inventory** (docs, [List Project API Keys](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/projects/subresources/api_keys/methods/list/)): For the broadest retained inventory pass both `status=all&owner_project_access=any`: owner access is a separate filter, and omitting it applies membership-based visibility rules, so `status=all` alone can miss keys whose owners lost project access. Keys whose owner or redacted value is no longer retained are omitted even then (docs, not observed). The combined filters were not compared live against `status=all` alone.
+* List pagination uses `limit` + `after=<last_id>` (`first_id`, `last_id`, `has_more`; disjoint pages verified).
+
+### Directory, rate limits, and spend controls
+
+* **`/users`:** `id` (`user-...`), `object` (`organization.user`), `name`, `email`, `role` (`owner`, `reader`), `added_at` (Unix sec). Disjoint `after=<last_id>` pagination verified.
+* **`/invites`:** `id` (`invite-...`), `object` (`organization.invite`), `email`, `role`, `status` (`accepted`, etc. — includes non-pending invites), `created_at`, `expires_at`, `accepted_at` (Unix sec), `projects[]` (`{id, role}`).
+* **`/projects`:** `id` (`proj_...`), `object` (`organization.project`), `name`, `status` (`active`), `created_at` (Unix sec), `archived_at` (nullable), `residency`, `psp_decryption_key_id` (nullable). Disjoint `after=<last_id>` pagination verified; accepts `include_archived=true`.
+* **`/projects/{project_id}/service_accounts`:** returned `200` with an empty list envelope (`data: []`, `first_id: null`, `last_id: null`, `has_more: false`); item fields were not observed.
+* **`/projects/{project_id}/rate_limits`:** `id` (`rl-...`), `object` (`project.rate_limit`), `model`, `max_requests_per_1_minute`, `max_tokens_per_1_minute`, `max_images_per_1_minute`, `batch_1_day_max_input_tokens`. Disjoint `after=<last_id>` pagination verified.
+* **`/spend_limit` and `/projects/{project_id}/spend_limit`:** both endpoints exist and returned `404` (`type: "invalid_request_error"`, `code: "not_found"`) when unconfigured rather than `200` with `null`.
+* **`/spend_alerts`:** `id`, `object` (`organization.spend_alert`), `threshold_amount` (`int`), `currency` (`"USD"` uppercase), `interval` (`"month"`), `notification_channel` (`{type: "email", recipients[], subject_prefix}`).
+
+### Usage and cost telemetry
+
+* Both `/v1/organization/usage/completions` and `/v1/organization/costs` return `object: "page"`, `has_more`, `next_page` (cursor passed via `page=<next_page>`; disjoint pagination verified on both), and `data[]` buckets (`object: "bucket"`, `start_time`, `end_time`, `start_time_iso`, `end_time_iso`, `results[]`).
+* **`/usage/completions`:**
+  * Request count field is **`num_model_requests`** (`int`), not `request_count`.
+  * Observed `organization.usage.completions.result` fields: `num_model_requests`, `input_tokens`, `output_tokens`, `input_cached_tokens`, `input_uncached_tokens`, `input_text_tokens`, `input_image_tokens`, `input_audio_tokens`, `input_cached_text_tokens`, `input_cached_image_tokens`, `input_cached_audio_tokens`, `input_cache_write_tokens`, `input_cache_write_30m_tokens`, `input_cache_write_12h_tokens`, `output_text_tokens`, `output_image_tokens`, `output_audio_tokens`, plus nullable dimension fields (`api_key_id`, `project_id`, `user_id`, `model`, `batch`, `service_tier`, `api_source`, `completion_window`).
+  * Both `group_by=api_key_id` and `group_by[]=api_key_id` returned `200`; an invalid `group_by` value returned `400` (`Invalid group_by value: ...`). `api_key_id` (`key_...`) joined keys from `/projects/{project_id}/api_keys?status=all` (and matched historical keys that were inactive).
+* **`/costs`:**
+  * **`group_by=api_key_id` is supported.** An invalid `group_by` value returned `400` listing all supported values: `'project_id'`, `'line_item'`, `'user_id'`, `'api_key_id'`, `'api_source'`, and `'completion_window'`.
+  * Observed `organization.costs.result` fields: `amount` (`{value: float, currency: "usd"}` — lowercase `"usd"` and numeric USD float, not cents), `organization_id` (`org-...`), `organization_name`, `project_id`, `project_name`, `line_item`, `model`, `api_key_id`, `user_id`, `user_email`, `api_source`, `completion_window`, `quantity` (nullable float), `quantity_unit` (nullable string), `token_type` (nullable string). `api_key_id` joined `/projects/{project_id}/api_keys?status=all`.
+
+### Audit logs (`GET /v1/organization/audit_logs`)
+
+* Returned `200` on an organization with audit logging enabled (`object: "list"`, `data[]`, `first_id`, `last_id`, `has_more`). `effective_at[gte]=...` returned `200`.
+* Observed `organization.audit_log` fields: `id` (`audit_log-...`), `object` (`organization.audit_log`), `type` (e.g., `api_key.created`, `login.succeeded`, `role.updated`, `role.bound_to_resource`), `effective_at` (Unix sec), `project` (`{id, name}`), `actor` (`type: "session"`, `session: {user: {id, email}, ip_address, ip_address_details: {asn, city, country, latitude, longitude, region, region_code}, user_agent, ja3, ja4}`), and an event-specific field (e.g., `api_key.created: {id, data: {scopes[]}}`).
+* **Pagination direction (`before` vs. `after`):** Events are returned newest-first (descending `effective_at`). Passing `after=<last_id>` walked toward **newer** events (overlapping page 1), while `after=<first_id>` returned `0` newer items. Walking **older** pages requires **`before=<last_id>`** (verified returning disjoint older events). The [List Audit Logs reference](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/audit_logs/methods/list/) describes `after` as the next-page cursor and `before` as the previous-page cursor, so this is an observed discrepancy. Whether `has_more` turns `false` at the oldest event when paging with `before` is **unverified**: the collector must not rely on it alone to prove it reached the oldest record.
+
+### Scope & remaining gaps
+
+* Read-only `GET` verification only: write-method (`POST`/`PATCH`/`DELETE`) `403` enforcement with a Read-Only Admin key was not tested.
+* Not observed: configured `spend_limit` `200` payload (org, project, and per-key `spend_limit` were all unset/`null`), non-empty `/service_accounts` item fields, `/audit_logs` behavior when audit logging is disabled, and OpenAI dashboard UI permission preset names, expiry limits, and post-creation editability.
