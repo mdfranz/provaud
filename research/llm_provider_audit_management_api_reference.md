@@ -2,7 +2,7 @@
 
 A technical reference for querying control-plane, key inventory, usage, and audit endpoints across **OpenAI**, **Anthropic**, and **OpenRouter** using least-privilege, read-only administrative credentials. **Doubleword** is covered separately in section 5, limited to key security (it has no read-only credential).
 
-> **Validation status (reviewed 2026-12-12 against provider docs).** Anthropic claims were checked directly against platform.claude.com docs. OpenAI and OpenRouter claims were checked via fetched doc pages, some of them truncated or summarized. Items marked **(unverified)** could not be confirmed and should be tested against a live account before being relied on.
+> **Validation status (reviewed 2026-12-12 against provider docs).** Anthropic claims were checked directly against platform.claude.com docs. OpenAI and OpenRouter claims were checked via fetched doc pages, some of them truncated or summarized. Items marked **(unverified)** could not be confirmed and should be tested against a live account before being relied on. Items marked **(live)** were observed on 2026-12-13 UTC; for Anthropic, with a Console Admin API key only (see section 7).
 
 ---
 
@@ -27,14 +27,14 @@ Anthropic has **two distinct key types** relevant to auditing, created in differ
 | Key | Prefix | Created in | By | Reaches |
 | :--- | :--- | :--- | :--- | :--- |
 | **Compliance Access Key** (Claude Enterprise only) | `sk-ant-api01-` | claude.ai → *Organization settings → API* | Primary owner / organization owner | Full Compliance API, with selectable scopes |
-| **Console Admin API key** | `sk-ant-admin01-` | Claude Console → *Admin keys* page | Organization **admin** role | Admin API (`/v1/organizations/*`), Usage & Cost APIs, and **only** the Compliance Activity Feed |
+| **Console Admin API key** | `sk-ant-admin01-` | Claude Console → *Admin keys* page | Organization **admin** role | Admin API (`/v1/organizations/*`), Usage & Cost APIs, the Compliance Activity Feed, and the Safety Cases API if it was available when the key was created |
 
 * **Prerequisite:** the **Compliance API must be enabled first** (primary owner in claude.ai API settings, or an org admin via the *Compliance* page toggle in Console). Recording starts at enablement; nothing is backfilled.
 * **Compliance Access Key scopes** (select only `read:*`; leave `delete:compliance_user_data` unchecked):
   * `read:compliance_activities`: Activity Feed.
   * `read:compliance_org_data`: org metadata, roles, groups, effective settings, security posture.
   * `read:compliance_user_data`: chats, files, projects, session transcripts and **user listings**. This is highly sensitive; omit it unless required.
-* **Console Admin API keys have no selectable scopes.** They carry `read:compliance_activities` only if the Compliance API was enabled when the key was created; any other compliance endpoint returns 403. They are not read-only for the Admin API itself (they can modify members, workspaces and keys), so store and rotate them accordingly, and set a key expiration.
+* **Console Admin API keys have no selectable scopes.** They carry `read:compliance_activities` only if the Compliance API was enabled when the key was created. A key created while the Safety Cases API is available also gets `read:compliance_review_cases`, `write:compliance_review_cases` and `read:compliance_review_items`, which per the docs can read the prompts and responses of flagged messages. Other compliance endpoints return 403. They are not read-only for the Admin API itself (they can modify members, workspaces and keys), so store and rotate them accordingly, and set a key expiration.
 * **Usage/cost for Claude Enterprise** uses a separate **Analytics API key** with the `read:analytics` scope (created in claude.ai API settings). It is not a Compliance scope. Console organizations use an Admin API key (or `org:admin` OAuth token) for the same endpoints.
 * **Operational Notes:**
   * Compliance Access Key scopes are **immutable**; to change them, issue a new key and delete the old one. Compliance Access Keys do not expire on their own.
@@ -83,7 +83,7 @@ Anthropic has **two distinct key types** relevant to auditing, created in differ
 | :--- | :--- | :--- |
 | **Organization & Users** | `GET /v1/organizations/me`<br>`GET /v1/organizations/users`<br>`GET /v1/organizations/invites` | Organization info, members and roles, invites (pending, accepted, expired; they expire after 21 days). |
 | **Workspaces & Limits** | `GET /v1/organizations/workspaces` (pass `include_default=true` to include the default workspace)<br>`GET /v1/organizations/workspaces/{workspace_id}/rate_limits`<br>`GET /v1/organizations/rate_limits` | Workspaces and rate limits. |
-| **API Key Inventory** | `GET /v1/organizations/api_keys` (filters: `status`, `workspace_id`, `limit`) | Each key includes `expires_at` (`null` = non-expiring), `principal` (`user_actor` / `service_account_actor` / `null` for workspace keys), and `scope` (`workspace` or `organization`). Also `id`, `name`, `status`. Fields such as `partial_key_hint`, `created_by` and `last_used_at` are **(unverified)**. Keys scoped to the organization are not returned under any `workspace_id` filter; omit the filter to list them. |
+| **API Key Inventory** | `GET /v1/organizations/api_keys` (filters: `status`, `workspace_id`, `limit`) | Each key includes `expires_at` (`null` = non-expiring), `principal` (`user_actor` / `service_account_actor` / `null` for workspace keys), and `scope` (`workspace` or `organization`). Also `id`, `name`, `status`, `type`, `key_type`, `created_at`, `created_by` and `partial_key_hint` (live). No `last_used_at` field is returned (live). Keys scoped to the organization are not returned under any `workspace_id` filter; omit the filter to list them. |
 | **Usage & Cost (Beta)** | `GET /v1/organizations/analytics/usage`<br>`GET /v1/organizations/analytics/cost` | Requires `anthropic-beta: analytics-usage-cost-2026-08-24`. `group_by[]` (up to 5): `model`, `workspace_id`, `api_key_id` (Console orgs only), `actor`, `actor_type`, `service_tier`, `context_window`, `inference_geo`, and more; cost adds `cost_type` and `token_type`. `time_bucket_width` = `1m`/`1h`/`1d`; max 31-day span (24h for `1m`); `starting_at` within last 365 days; data lags 4–24h. |
 | **Usage & Cost (Legacy)** | `GET /v1/organizations/usage_report/messages`<br>`GET /v1/organizations/cost_report` | Not available to Claude Enterprise orgs. Workspace is `null` for the default workspace. |
 
@@ -135,12 +135,12 @@ When normalizing responses into a unified audit report, the following entities a
 | `provider` | `"openai"` | `"anthropic"` | `"openrouter"` | Vendor attribution |
 | `key_id` | `id` | `id` | `hash` | Unique identifier |
 | `name` | `name` | `name` | `name` / `label` | Human-readable label |
-| `key_hint` | `redacted_value` | *(partial hint field unverified)* | `label` (prefix/suffix) | Safe correlation with secret scanners |
+| `key_hint` | `redacted_value` | `partial_key_hint` | `label` (prefix/suffix) | Safe correlation with secret scanners |
 | `container_id` | `project_id` | `scope.workspace_id` (`null` for organization-scoped keys) | `workspace_id` | Isolation boundary |
 | `owner_id` | `owner.user.id` / `owner.service_account.id` | `principal.user_id` / `principal.service_account_id` (`null` for workspace keys) | `creator_user_id` | Accountability & offboarding checks |
 | `status` | `status` (`active` / `inactive`) (unverified) | `status` | `disabled` (boolean) | Active vs. revoked state |
 | `created_at` | `created_at` (Unix epoch) | `created_at` | `created_at` (ISO-8601) | Key age calculation |
-| `last_used_at` | `last_used_at` (Unix epoch / `null`) | *(unverified; else infer via `/analytics/usage` by `api_key_id`)* | `last_used_at` (ISO-8601 / `null`; `null` means no usage since end of 2025) | Stale / unused key detection |
+| `last_used_at` | `last_used_at` (Unix epoch / `null`) | Not returned (live); infer via `/analytics/usage` by `api_key_id` (untested) | `last_used_at` (ISO-8601 / `null`; `null` means no usage since end of 2025) | Stale / unused key detection |
 | `expires_at` | `expires_at` (unverified on project keys; confirmed on Admin keys) | `expires_at` (`null` = non-expiring) | `expires_at` (ISO-8601 / `null`) | Non-expiring key detection |
 | `spend_limit_usd` | Project/org `spend_limit`; per-key `spend_limit` (unverified) | Enterprise per-member Spend Limits API; no per-key field found | `limit` + `limit_reset` | Unbounded spend exposure |
 
@@ -179,7 +179,7 @@ All three support daily time-series aggregation, but request limits and units di
    * OpenAI: `audit_logs` returns nothing because audit logging was never enabled (it is not backfilled).
    * Anthropic: Compliance API not enabled (`GET compliance_settings` shows its state), so no Activity Feed exists.
    * OpenRouter: no audit log endpoint was found; rely on key metadata and exports.
-6. **Over-Privileged Admin Keys:** Multiple active `sk-admin-...` keys in OpenAI, Anthropic Console Admin keys (they are not scopable), or org-scoped OpenRouter management keys where workspace-scoped keys would suffice. Also flag Compliance Access Keys holding `read:compliance_user_data` or `delete:compliance_user_data`.
+6. **Over-Privileged Admin Keys:** Multiple active `sk-admin-...` keys in OpenAI, Anthropic Console Admin keys (they are not scopable), or org-scoped OpenRouter management keys where workspace-scoped keys would suffice. Flag Console Admin keys holding `read:compliance_review_items` or `write:compliance_review_cases`. Also flag Compliance Access Keys holding `read:compliance_user_data` or `delete:compliance_user_data`.
 7. **Incomplete OpenRouter Inventory:** an audit that calls `/keys` once without `workspace_id` sees only the default workspace; verify the tool enumerates all workspaces.
 
 ---
@@ -331,3 +331,41 @@ Writes need a read/write management key. Keep the auditing key read-only and use
 * **Management keys** are not listed by the API: review them in the console.
 * **No audit log** endpoint was found, so there is no record here of who created, changed or deleted a key.
 
+---
+
+## 7. Anthropic: Live Validation with a Console Admin Key
+
+Observed on 2026-12-13 UTC with an `sk-ant-admin01-` key on an organization with the Compliance API enabled. **No Compliance Access Key (`sk-ant-api01-`) was tested.** Only GET requests were made.
+
+**Check the prefix first.** The variable name does not tell you the key type: the key tested was stored as `ANTHROPIC_COMPLIANCE_ACCESS_KEY` but was an Admin key. The docs suggest `ANTHROPIC_ADMIN_KEY` for Admin keys.
+
+```bash
+curl -sS -H "x-api-key: $ANTHROPIC_ADMIN_KEY" -H "anthropic-version: 2026-10-21" \
+  "https://api.anthropic.com/v1/compliance/activities?limit=1"
+```
+
+| Request | Result |
+| :--- | :--- |
+| `GET /v1/compliance/activities` | 200 |
+| `GET /v1/compliance/organizations` | 403; needs `read:compliance_org_data` or `read:org_audit` |
+| `GET /v1/organizations/me` | 200 |
+| `GET /v1/organizations/compliance_settings` | 200, `state.type: enabled` |
+| `GET /v1/organizations/api_keys?limit=100` | 200 |
+
+### Scopes
+
+The key carried `api:admin`, `read:compliance_activities`, `read:compliance_review_cases`, `read:compliance_review_items` and `write:compliance_review_cases`. Two ways to read them:
+
+* Request an endpoint the key lacks: the 403 message lists the scopes it has.
+* Query `activity_types[]=admin_api_key_created`: the event has a `scopes` array, plus `admin_api_key_id` and an `actor` with `user_id`, `email_address`, `ip_address` and `user_agent`.
+
+The review endpoints were not called.
+
+### Self-logging
+
+`activity_types[]=compliance_api_accessed` returned our two earlier successful Activity Feed calls, with `actor.type: api_actor`, `url`, `request_method`, `status_code` and `request_id`. The refused (403) call was not listed when we queried shortly afterwards; whether it appears later is unknown.
+
+### Gaps
+
+* The key list has no `last_used_at`, so stale keys cannot be found from it alone.
+* `read:compliance_org_data` and `read:compliance_user_data` endpoints are unreachable with this key type.
