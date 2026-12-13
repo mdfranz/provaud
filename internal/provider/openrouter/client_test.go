@@ -54,6 +54,19 @@ func TestWorkspacesPaginates(t *testing.T) {
 	}
 }
 
+// A workspace deleted between pages shifts another behind the next offset.
+func TestWorkspaceCountChange(t *testing.T) {
+	s := testrouter.New(t)
+	s.Failures["/workspaces"] = []testrouter.Failure{
+		{Status: 200, Body: `{"data":[{"id":"ws-a"},{"id":"ws-b"}],"total_count":3}`},
+		{Status: 200, Body: `{"data":[],"total_count":2}`},
+	}
+	ws, err := client(s.URL, nil).Workspaces(context.Background())
+	if ws != nil || err == nil || !strings.Contains(err.Error(), "count changed") {
+		t.Fatalf("got %v, %v", ws, err)
+	}
+}
+
 func TestRetry(t *testing.T) {
 	s := testrouter.New(t)
 	s.Failures["/keys"] = []testrouter.Failure{

@@ -80,7 +80,7 @@ func New(key secrets.Secret, o Options) *Client {
 
 // Workspaces lists every workspace. A workspace-scoped key gets a 403 APIError.
 func (c *Client) Workspaces(ctx context.Context) ([]Workspace, error) {
-	total := 0
+	total := -1
 	all, err := paginate(func(offset int) ([]Workspace, error) {
 		var page struct {
 			Data       *[]Workspace `json:"data"`
@@ -92,6 +92,11 @@ func (c *Client) Workspaces(ctx context.Context) ([]Workspace, error) {
 		}
 		if page.Data == nil {
 			return nil, errors.New("openrouter: /workspaces response has no data field")
+		}
+		// A count that moves means the list changed under the offsets, which
+		// can skip a workspace.
+		if total >= 0 && page.TotalCount != total {
+			return nil, fmt.Errorf("openrouter: workspace count changed from %d to %d during listing; run again", total, page.TotalCount)
 		}
 		total = page.TotalCount
 		return *page.Data, nil
