@@ -3,13 +3,29 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/mdfranz/provaud/internal/secrets"
 )
 
 // OpenRouterKeyVar holds the OpenRouter management key.
 const OpenRouterKeyVar = "OPENROUTER_MANAGEMENT_KEY"
+
+// StateDir resolves the directory for local audit history.
+func StateDir(override string, getenv func(string) string) (string, error) {
+	if override != "" {
+		return override, nil
+	}
+	if dir := getenv("XDG_STATE_HOME"); filepath.IsAbs(dir) {
+		return filepath.Join(dir, "provaud"), nil
+	}
+	if home := getenv("HOME"); home != "" {
+		return filepath.Join(home, ".local", "state", "provaud"), nil
+	}
+	return "", errors.New("cannot locate the state directory: use --state-dir")
+}
 
 // Target is one thing to audit.
 type Target struct {

@@ -38,4 +38,6 @@ go.work.sum
 *.db
 *.db-*
 *.sqlite
+*.snapshot.json
+.snapshot-*
 /provaud

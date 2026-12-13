@@ -35,6 +35,8 @@ type APIError struct {
 	Status  int
 	Path    string
 	Message string
+	// AfterFirstPage reports a workspace listing failure after it began.
+	AfterFirstPage bool
 }
 
 func (e *APIError) Error() string {
@@ -91,6 +93,10 @@ func (c *Client) Workspaces(ctx context.Context) ([]Workspace, error) {
 		}
 		q := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {"100"}}
 		if err := c.get(ctx, "/workspaces", q, &page); err != nil {
+			var apiErr *APIError
+			if errors.As(err, &apiErr) {
+				apiErr.AfterFirstPage = total >= 0
+			}
 			return nil, err
 		}
 		if page.Data == nil {

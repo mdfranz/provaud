@@ -11,6 +11,8 @@ type Coverage struct {
 	Reason string `json:"reason,omitempty"`
 	// Gaps lists what this collection can never show.
 	Gaps []string `json:"gaps"`
+	// WorkspaceIDs are the workspaces known to be covered, including empty ones.
+	WorkspaceIDs []string `json:"workspace_ids"`
 }
 
 // Key statuses.
@@ -38,6 +40,7 @@ type Key struct {
 	ContainerName  string     `json:"container_name,omitempty"`
 	CreatedBy      string     `json:"created_by,omitempty"`
 	Status         string     `json:"status"`
+	Disabled       bool       `json:"disabled"`
 	CreatedAt      time.Time  `json:"created_at"`
 	LastUsedAt     *time.Time `json:"last_used_at"`
 	LastUsedSource string     `json:"last_used_source"`
@@ -92,12 +95,50 @@ type Thresholds struct {
 	MaxAgeDays int `json:"max_age_days"`
 }
 
+// SnapshotKey is the normalized key configuration used for historical diffs.
+type SnapshotKey struct {
+	ID            string     `json:"key_id"`
+	Name          string     `json:"name"`
+	ContainerID   string     `json:"container_id"`
+	Disabled      bool       `json:"disabled"`
+	ExpiresAt     *time.Time `json:"expires_at"`
+	SpendLimitUSD *float64   `json:"spend_limit_usd"`
+	LimitReset    string     `json:"limit_reset"`
+	LimitHasBYOK  bool       `json:"limit_includes_byok"`
+}
+
+// KeyChange records an update to an existing key.
+type KeyChange struct {
+	Before SnapshotKey `json:"before"`
+	After  SnapshotKey `json:"after"`
+	Fields []string    `json:"fields"`
+}
+
+// States of a snapshot comparison.
+const (
+	SnapshotNoBaseline = "no_baseline"
+	SnapshotSkipped    = "skipped"
+	SnapshotCompared   = "compared"
+)
+
+// SnapshotDiff reports the comparison with the previous saved audit.
+type SnapshotDiff struct {
+	Status     string        `json:"status"`
+	Reason     string        `json:"reason,omitempty"`
+	BaselineAt *time.Time    `json:"baseline_at,omitempty"`
+	New        []SnapshotKey `json:"new"`
+	Vanished   []SnapshotKey `json:"vanished"`
+	Changed    []KeyChange   `json:"changed"`
+	Note       string        `json:"note"`
+}
+
 // Report is the result of auditing one target.
 type Report struct {
-	Target      string       `json:"target"`
-	Provider    string       `json:"provider"`
-	GeneratedAt time.Time    `json:"generated_at"`
-	Thresholds  Thresholds   `json:"thresholds"`
-	Coverage    Coverage     `json:"coverage"`
-	Keys        []AuditedKey `json:"keys"`
+	Target      string        `json:"target"`
+	Provider    string        `json:"provider"`
+	GeneratedAt time.Time     `json:"generated_at"`
+	Thresholds  Thresholds    `json:"thresholds"`
+	Coverage    Coverage      `json:"coverage"`
+	Keys        []AuditedKey  `json:"keys"`
+	Changes     *SnapshotDiff `json:"changes,omitempty"`
 }

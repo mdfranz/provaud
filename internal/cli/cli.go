@@ -20,11 +20,13 @@ Audits OpenRouter API keys. Read-only. Needs OPENROUTER_MANAGEMENT_KEY.
 
   --stale-days N     flag keys idle for more than N days (default 30)
   --max-age-days N   flag keys created more than N days ago (default 90)
+  --state-dir DIR    store snapshots under DIR (default: XDG state directory)
   --json             print the full report as JSON
 `
 
 type options struct {
 	thresholds model.Thresholds
+	stateDir   string
 	json       bool
 }
 
@@ -40,6 +42,7 @@ func parse(args []string) (options, error) {
 	fs.SetOutput(io.Discard)
 	fs.IntVar(&o.thresholds.StaleDays, "stale-days", 30, "")
 	fs.IntVar(&o.thresholds.MaxAgeDays, "max-age-days", 90, "")
+	fs.StringVar(&o.stateDir, "state-dir", "", "")
 	fs.BoolVar(&o.json, "json", false, "")
 	if err := fs.Parse(args[2:]); err != nil {
 		return o, err
@@ -105,6 +108,10 @@ func auditOpenRouter(ctx context.Context, opts options, env Env) (err error) {
 
 	o := env.App
 	o.Getenv, o.Log = env.Getenv, log
+	o.StateDir, err = config.StateDir(opts.stateDir, env.Getenv)
+	if err != nil {
+		return err
+	}
 	report, err := app.AuditOpenRouter(ctx, config.OpenRouter(), opts.thresholds, o)
 	if err != nil {
 		return err
