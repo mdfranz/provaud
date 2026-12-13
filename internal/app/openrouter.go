@@ -16,6 +16,7 @@ import (
 	"github.com/mdfranz/provaud/internal/model"
 	"github.com/mdfranz/provaud/internal/provider/anthropic"
 	"github.com/mdfranz/provaud/internal/provider/openrouter"
+	"github.com/mdfranz/provaud/internal/store"
 )
 
 // Options carries dependencies. Zero values select production defaults.
@@ -26,6 +27,26 @@ type Options struct {
 	Anthropic  anthropic.Options
 	Now        func() time.Time
 	StateDir   string
+	RunID      string
+	Store      store.StateStore
+}
+
+func wrapTransport(base http.RoundTripper, log *slog.Logger, t config.Target, o Options) (http.RoundTripper, *store.RecordingTransport) {
+	targetLog := log.With("target", t.Name, "provider", t.Provider)
+	var rec *store.RecordingTransport
+	if o.Store != nil {
+		rec = &store.RecordingTransport{
+			Base:     base,
+			Store:    o.Store,
+			Log:      targetLog,
+			RunID:    o.RunID,
+			Target:   t.Name,
+			Provider: t.Provider,
+			Now:      o.Now,
+		}
+		base = rec
+	}
+	return logging.Transport{Base: base, Log: targetLog}, rec
 }
 
 // openRouterGaps are things its API can never show.
@@ -46,7 +67,7 @@ func AuditOpenRouter(ctx context.Context, t config.Target, th model.Thresholds, 
 		log = slog.New(slog.DiscardHandler)
 	}
 	ro := o.OpenRouter
-	ro.Transport = logging.Transport{Base: ro.Transport, Log: log.With("target", t.Name, "provider", t.Provider)}
+	ro.Transport, _ = wrapTransport(ro.Transport, log, t, o)
 	c := openrouter.New(key, ro)
 
 	coverage := model.Coverage{Gaps: openRouterGaps}

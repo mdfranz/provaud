@@ -4,7 +4,7 @@ A read-only audit of LLM provider API keys. It flags risky keys and reports what
 
 ## Quick start
 
-Needs Go 1.26.12 or later (older versions download it automatically) and an OpenRouter [management key](https://openrouter.ai/settings/management-keys). Give the key **Read Only** access to API keys and Workspaces.
+Needs Go 1.26.12 or later (older versions download it automatically), a C compiler (the SQLite driver uses cgo, so `CGO_ENABLED=0` builds cannot run an audit) and an OpenRouter [management key](https://openrouter.ai/settings/management-keys). Give the key **Read Only** access to API keys and Workspaces.
 
 ```bash
 export OPENROUTER_MANAGEMENT_KEY=...
@@ -25,12 +25,14 @@ go run ./cmd/provaud audit anthropic
 | `--stale-days N` | 30 | Flag keys idle for more than N days |
 | `--max-age-days N` | 90 | Flag keys created more than N days ago |
 | `--expiry-days N` | 14 | Flag keys expiring within N days |
-| `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots are saved |
+| `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots and the request database are saved |
 | `--json` | off | Print the full report as JSON |
 
 Exit codes: `0` the audit ran (with or without findings), `1` it failed, `2` bad usage.
 
 `PROVAUD_LOG_PATH` and `PROVAUD_LOG_LEVEL` (`debug`, `info`, `warn`, `error`) control the local log, which defaults to `provaud.log` in the default state directory.
+
+Every run and provider request is recorded in `provaud.db` in the state directory, without headers, credentials or response bodies. `--state-dir` sets its location; without the flag, `PROVAUD_DB` can name another file.
 
 ## Findings
 

@@ -7,11 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"runtime/debug"
+	"time"
 
 	"github.com/mdfranz/provaud/internal/app"
 	"github.com/mdfranz/provaud/internal/config"
 	"github.com/mdfranz/provaud/internal/logging"
 	"github.com/mdfranz/provaud/internal/model"
+	"github.com/mdfranz/provaud/internal/store"
 )
 
 const usage = `usage: provaud audit <openrouter|anthropic> [flags]
@@ -24,7 +27,8 @@ Audits provider API keys. Read-only.
   --stale-days N     flag keys idle for more than N days (default 30)
   --max-age-days N   flag keys created more than N days ago (default 90)
   --expiry-days N    flag keys expiring within N days (default 14)
-  --state-dir DIR    store snapshots under DIR (default: XDG state directory)
+  --state-dir DIR    store snapshots and the request database under DIR
+                     (default: XDG state directory)
   --json             print the full report as JSON
 `
 
@@ -103,7 +107,8 @@ func runAudit(ctx context.Context, opts options, env Env) (err error) {
 		return err
 	}
 	defer func() { _ = closer.Close() }() // records are written unbuffered
-	log = log.With("run_id", logging.NewRunID())
+	runID := logging.NewRunID()
+	log = log.With("run_id", runID)
 	log.Info("run started")
 	defer func() {
 		if err != nil {
@@ -114,11 +119,46 @@ func runAudit(ctx context.Context, opts options, env Env) (err error) {
 	}()
 
 	o := env.App
-	o.Getenv, o.Log = env.Getenv, log
+	o.Getenv, o.Log, o.RunID = env.Getenv, log, runID
 	o.StateDir, err = config.StateDir(opts.stateDir, env.Getenv)
 	if err != nil {
 		return err
 	}
+	if o.Store == nil {
+		dbPath, err := store.DBPath(opts.stateDir, env.Getenv)
+		if err != nil {
+			return err
+		}
+		st, err := store.OpenSQLite(dbPath)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = st.Close() }()
+		o.Store = st
+	}
+	now := time.Now
+	if o.Now != nil {
+		now = o.Now
+	}
+	if err := o.Store.StartRun(ctx, store.Run{
+		RunID:     runID,
+		StartedAt: now().UTC(),
+		Version:   buildVersion(),
+		Outcome:   "running",
+	}); err != nil {
+		return err
+	}
+	defer func() {
+		outcome := "ok"
+		if err != nil {
+			outcome = "error"
+		}
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if ferr := o.Store.FinishRun(fctx, runID, now().UTC(), outcome); ferr != nil {
+			log.Warn("finish run record failed", "error", ferr.Error())
+		}
+	}()
 	audit, target := app.AuditOpenRouter, config.OpenRouter()
 	if opts.provider == "anthropic" {
 		audit, target = app.AuditAnthropic, config.Anthropic()
@@ -131,4 +171,12 @@ func runAudit(ctx context.Context, opts options, env Env) (err error) {
 		return writeJSON(env.Stdout, report)
 	}
 	return writeText(env.Stdout, report)
+}
+
+func buildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return "dev"
+	}
+	return info.Main.Version
 }
