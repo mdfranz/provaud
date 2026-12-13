@@ -188,7 +188,7 @@ All three support daily time-series aggregation, but request limits and units di
 
 Scope: stale keys, key creation date and last use. Costs are deliberately left out. Sections 1–4 do not cover Doubleword.
 
-**Evidence levels:** **(live)** = observed against the hosted service on 2026-12-13 UTC with a personal `StandardUser` account; **(source)** = read in the `dw` CLI or `dwctl` 8.94.2 backend code, not tested; the hosted service may differ.
+**Evidence levels:** **(live)** = observed against the hosted service on 2026-12-13 UTC, first with a personal `StandardUser` account and then with an organization owner's Platform key; **(source)** = read in the `dw` CLI or `dwctl` 8.94.2 backend code, not tested; the hosted service may differ.
 
 ### Credentials
 
@@ -218,9 +218,20 @@ curl -sS -H "Authorization: Bearer $DOUBLEWORD_PLATFORM_KEY" \
 | `last_used` | Last use; `null` if none recorded |
 | `created_by`, `user_id` | Creator and owner |
 | `model_access` | Models the key can reach (entry format not examined) |
-| `secret_revealed_at` | Present in the hosted response; meaning unconfirmed |
+| `secret_revealed_at` | Present in the hosted response; equalled `created_at` on the keys seen; meaning unconfirmed |
+| `spend_limit`, `spend_limit_interval` | Spending cap on the key; `null` if none |
+| `spend`, `total_spend`, `resets_at` | Spend figures and reset time; `null` on the older keys without a limit |
 
 The hosted response has no `expires_at` or `status` field (live).
+
+### Organization keys (live)
+
+With a Platform key that belongs to an organization, `/users/current/api-keys` returned an empty list. Query the organization's ID instead:
+
+1. `GET /admin/api/v1/users/current` and read `active_organization_id`.
+2. `GET /admin/api/v1/users/{active_organization_id}/api-keys?skip=0&limit=100`
+
+As an organization owner, this listed the organization's keys, including ones created by other members. `user_id` was the organization ID and `created_by` the individual creator. The `roles` field of `/users/current` showed `StandardUser` and `BatchAPIUser`, so it does not reveal organization ownership.
 
 ### `last_used` behaviour (live)
 
@@ -233,12 +244,19 @@ The hosted response has no `expires_at` or `status` field (live).
 1. **Stale keys:** `last_used` older than N days, or `last_used == null` and `created_at` older than N days.
 2. **Old keys:** `created_at` older than the rotation policy. There is no expiry to rely on.
 3. **Excess Platform keys:** flag any `purpose == platform` key not in active use.
-4. **Orphaned keys (organizations):** compare `created_by` / `user_id` with the member list (untested).
+4. **Orphaned keys (organizations):** compare `created_by` with the member list (untested).
+5. **Uncapped keys:** flag inference keys with `spend_limit == null`.
+
+### Deletion (live)
+
+* A key deleted in the console was gone from the next listing, with no deletion marker, time or actor.
+* A deleted Platform key got `401 Invalid API key` on its next use. The message also suggests checking the region, even when deletion is the cause.
+* To detect changes, save the list on a schedule and compare snapshots. This misses keys created and deleted between runs and does not show who removed a key.
 
 ### Gaps and limits
 
 * **Not a complete inventory:** internal keys, including those `dw login` creates, are hidden, and deleted keys are excluded (source).
-* **Organization-wide visibility is doubtful:** without platform-wide read access, the list is filtered to keys you created, even within an organization (source). `PlatformManager` is an operator role, not one you can self-assign.
+* **Non-owner visibility is untested:** the backend code suggests that without platform-wide read access the list is filtered to keys you created (source), but an organization owner saw other members' keys (live). What ordinary members see is unknown. `PlatformManager` is an operator role, not one you can self-assign.
 * **No audit log or event feed** was found. The only key webhook event found is `api_key.created` (source).
 
 ### Related endpoint
