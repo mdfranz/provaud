@@ -78,12 +78,12 @@ func writeText(w io.Writer, r model.Report) error {
 			row := keyRow(k, r.GeneratedAt)
 			workspace := k.ContainerName
 			if anthropic {
-				// No match means no use in the window, or unknown if the
-				// data is incomplete.
+				// No match means no use as far as the data reaches, or
+				// unknown if it is incomplete.
 				if r.Usage != nil && k.LastUsedAt == nil {
 					row[4] = "unknown"
 					if r.Usage.Complete {
-						row[4] = fmt.Sprintf("none in %dd", lookback)
+						row[4] = "none to " + r.Usage.CoveredThrough.UTC().Format(time.DateOnly)
 					}
 				}
 				row = pick(row, columns)

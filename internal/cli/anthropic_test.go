@@ -318,12 +318,56 @@ func TestAnthropicWithoutCost(t *testing.T) {
 	s.Keys = idleKeys("key_EXAMPLE")
 	s.Fail["/v1/organizations/analytics/cost"] = []int{http.StatusForbidden}
 	r := runAnthropic(t, s, t.TempDir())
-	if r.code != 0 || strings.Contains(r.out, "COST") || !strings.Contains(r.out, "none in 90d") ||
+	if r.code != 0 || strings.Contains(r.out, "COST") || !strings.Contains(r.out, "none to 2026-") ||
 		!strings.Contains(r.out, "cost per key is not available") {
 		t.Errorf("%+v", r)
 	}
 	s.Fail["/v1/organizations/analytics/usage"] = []int{http.StatusBadRequest}
 	if r := runAnthropic(t, s, t.TempDir()); r.code != 1 {
 		t.Errorf("a rejected request must fail the audit: %+v", r)
+	}
+}
+
+// The clock is 2026-12-01 00:00 and the data stops 12 hours before it.
+func TestAnthropicStaleAsOfCoveredTime(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Refreshed = "2026-11-30T12:00:00Z"
+	s.Keys = idleKeys("key_EXAMPLE_IDLE")
+	// Old enough to be stale now, but not as of the data.
+	s.Keys = append(s.Keys, exampleKey("key_EXAMPLE_EDGE", "key_EXAMPLE_EDGE", "active",
+		map[string]any{"created_at": "2026-10-31T18:00:00Z"}))
+	report := auditJSON(t, s)
+	if got := staleKeys(report); !slices.Equal(got, []string{"key_EXAMPLE_IDLE"}) {
+		t.Errorf("stale: %v", got)
+	}
+	for _, k := range report.Keys {
+		for _, f := range k.Findings {
+			if f.Check == "stale" && !strings.Contains(f.Detail, "before "+s.Refreshed) {
+				t.Errorf("detail lacks the cutoff: %q", f.Detail)
+			}
+		}
+	}
+	if w := report.Usage; w == nil || w.CoveredThrough.Format(time.RFC3339) != s.Refreshed {
+		t.Errorf("window: %+v", w)
+	}
+}
+
+func TestAnthropicPartialCost(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Refreshed = "2026-11-01T00:00:00Z"
+	s.Keys = idleKeys("key_EXAMPLE_SPENT", "key_EXAMPLE_NONE")
+	s.Usage = []map[string]any{testanthropic.Row("2026-10-20", "key_EXAMPLE_SPENT", "usage", 1)}
+	s.Cost = []map[string]any{testanthropic.Row("2026-10-20", "key_EXAMPLE_SPENT", "cost", "100.000000")}
+	report := auditJSON(t, s)
+	if report.Usage == nil || report.Usage.CostAvailable {
+		t.Errorf("window: %+v", report.Usage)
+	}
+	for _, k := range report.Keys {
+		if k.UsageUSD != nil {
+			t.Errorf("%s has a partial cost: %v", k.ID, *k.UsageUSD)
+		}
+	}
+	if r := runAnthropic(t, s, t.TempDir()); strings.Contains(r.out, "COST") {
+		t.Errorf("cost column shown:\n%s", r.out)
 	}
 }

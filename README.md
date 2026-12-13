@@ -43,7 +43,7 @@ The Anthropic report also has posture findings about the account and the audit k
 
 ## What it cannot see
 
-- Anthropic does not report when a key was last used. `provaud` infers it from daily usage analytics (at least 90 days of history), which lag 4 to 24 hours. A key is called stale only when that data covers the whole idle period.
+- Anthropic does not report when a key was last used. `provaud` infers it from daily usage analytics (at least 90 days of history), which lag 4 to 24 hours. A key is called stale only when that data covers the whole idle period, judged as of the time the data reaches (`covered_through`). Cost per key is omitted when the cost data is incomplete.
 - Anthropic Admin API keys are not listed, and there are no per-key spend limits.
 - A workspace-scoped OpenRouter key covers only its own workspace; the report says `PARTIAL COVERAGE`. Use an organization-scoped key to cover every workspace.
 - Personal and organization accounts need separate runs. Give each its own `--state-dir`.

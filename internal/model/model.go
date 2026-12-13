@@ -163,6 +163,9 @@ type UsageWindow struct {
 	Start time.Time `json:"start"`
 	// DataRefreshedAt is nil when part of the window had no data.
 	DataRefreshedAt *time.Time `json:"data_refreshed_at"`
+	// CoveredThrough is how far the usage data reaches without a gap. Stale
+	// findings are judged as of this time, not GeneratedAt.
+	CoveredThrough time.Time `json:"covered_through"`
 	// Complete means the data can show that a key was not used.
 	Complete      bool `json:"complete"`
 	CostAvailable bool `json:"cost_available"`

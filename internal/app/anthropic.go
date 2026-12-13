@@ -70,25 +70,26 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 	}
 	at := now().UTC()
 	normalized := normalizeAnthropic(t, org.ID, keys, at)
-	window, reason, err := applyUsage(ctx, c, normalized, th.StaleDays, at)
+	window, usageGaps, reason, err := applyUsage(ctx, c, normalized, th.StaleDays, at)
 	if err != nil {
 		return model.Report{}, err
 	}
 	gaps := slices.Clone(anthropicGaps)
-	// covered means the data can show a key was idle for the whole threshold.
-	covered := false
+	// staleAsOf is when the data can show a key was idle for the whole
+	// threshold, or zero if it cannot.
+	var staleAsOf time.Time
 	if window == nil {
 		th.NoStale = true
 		gaps = append(gaps, "last use is unavailable, so no stale check ran: "+reason)
 	} else {
-		covered = window.Complete && !window.Start.After(at.Add(-time.Duration(th.StaleDays)*day))
 		gaps = append(gaps, gapInferredUse)
-		if !covered {
+		limit := time.Duration(th.StaleDays) * day
+		if window.Complete && !window.Start.After(window.CoveredThrough.Add(-limit)) {
+			staleAsOf = window.CoveredThrough
+		} else {
 			gaps = append(gaps, gapIncomplete)
 		}
-		if !window.CostAvailable {
-			gaps = append(gaps, "cost per key is not available")
-		}
+		gaps = append(gaps, usageGaps...)
 	}
 	ids := []string{}
 	for _, k := range normalized {
@@ -100,7 +101,7 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 	report := model.Report{
 		Target: t.Name, Provider: t.Provider, OrgID: org.ID, GeneratedAt: at, Thresholds: th,
 		Coverage: model.Coverage{Gaps: gaps, WorkspaceIDs: ids},
-		Keys:     audit(normalized, anthropicChecker(covered), th, at),
+		Keys:     audit(normalized, anthropicChecker(staleAsOf), th, at),
 		Posture:  &posture,
 		Usage:    window,
 	}
@@ -176,9 +177,9 @@ func normalizeAnthropic(t config.Target, orgID string, keys []anthropic.Key, now
 }
 
 // anthropicChecker returns the checks for one key. An unrecognized status is
-// checked as if the key were active. covered says whether a key with no
-// recorded use can be called stale.
-func anthropicChecker(covered bool) checker {
+// checked as if the key were active. Staleness is judged as of staleAsOf, and
+// not at all if that is zero.
+func anthropicChecker(staleAsOf time.Time) checker {
 	return func(k model.Key, th model.Thresholds, now time.Time) []model.Finding {
 		f := []model.Finding{}
 		add := func(name string, sev model.Severity, detail string) {
@@ -198,15 +199,17 @@ func anthropicChecker(covered bool) checker {
 		// Recorded use older than the threshold is only the latest use if the
 		// data since then is complete, so both cases need coverage.
 		limit := time.Duration(th.StaleDays) * day
-		stale := covered && now.Sub(k.CreatedAt) > limit && (k.LastUsedAt == nil || now.Sub(*k.LastUsedAt) > limit)
+		stale := !staleAsOf.IsZero() && staleAsOf.Sub(k.CreatedAt) > limit &&
+			(k.LastUsedAt == nil || staleAsOf.Sub(*k.LastUsedAt) > limit)
 		if stale {
 			sev := model.Medium
 			if k.ExpiresAt == nil {
 				sev = model.High
 			}
-			detail := fmt.Sprintf("no use in the last %d days", th.StaleDays)
+			cutoff := staleAsOf.UTC().Format(time.RFC3339)
+			detail := fmt.Sprintf("no use in the %d days before %s", th.StaleDays, cutoff)
 			if k.LastUsedAt != nil {
-				detail = fmt.Sprintf("idle %d days", int(now.Sub(*k.LastUsedAt)/day))
+				detail = fmt.Sprintf("idle %d days as of %s", int(staleAsOf.Sub(*k.LastUsedAt)/day), cutoff)
 			}
 			add(CheckStale, sev, detail)
 		}

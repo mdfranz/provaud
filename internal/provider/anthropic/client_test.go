@@ -104,6 +104,14 @@ func TestUsageRefreshTimes(t *testing.T) {
 			if got.Complete != tc.complete || got.RefreshedAt == nil || !got.RefreshedAt.Equal(newest) {
 				t.Errorf("complete %v, refreshed %v, want %v and %v", got.Complete, got.RefreshedAt, tc.complete, newest)
 			}
+			// A span that falls short ends the coverage, however fresh later ones are.
+			through := now
+			if !tc.complete {
+				through = start.Add(maxSpan).Add(tc.lag)
+			}
+			if !got.CoveredThrough.Equal(through) {
+				t.Errorf("covered through %v, want %v", got.CoveredThrough, through)
+			}
 		})
 	}
 }

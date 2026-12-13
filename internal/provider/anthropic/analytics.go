@@ -35,6 +35,9 @@ type Report struct {
 	// Complete is false when the data has not been refreshed far enough to
 	// speak for the whole range.
 	Complete bool
+	// CoveredThrough is how far the data reaches without a gap from the start
+	// of the range, never past now. Later activity may be missing.
+	CoveredThrough time.Time
 	// RefreshedAt says how current the data is: the newest refresh time
 	// reported, or nil if any part of the range had no data available. Older
 	// spans carry older times, which Complete accounts for span by span.
@@ -71,8 +74,8 @@ type row struct {
 
 // report splits the range into the spans the API accepts.
 func (c *Client) report(ctx context.Context, path string, start, end, now time.Time) (Report, error) {
-	out := Report{Complete: true}
-	missing := false
+	out := Report{Complete: true, CoveredThrough: start}
+	missing, gap := false, false
 	for from := start; from.Before(end); from = from.Add(maxSpan) {
 		to := from.Add(maxSpan)
 		if to.After(end) {
@@ -101,6 +104,21 @@ func (c *Client) report(ctx context.Context, path string, start, end, now time.T
 			missing, out.Complete = true, false
 		case refreshed.Before(need):
 			out.Complete = false
+		}
+		if !gap {
+			through := from
+			if refreshed != nil && refreshed.After(from) {
+				through = *refreshed
+			}
+			if through.Before(to) {
+				gap = true
+			} else {
+				through = to
+			}
+			if through.After(now) {
+				through = now
+			}
+			out.CoveredThrough = through
 		}
 		if refreshed != nil && (out.RefreshedAt == nil || refreshed.After(*out.RefreshedAt)) {
 			out.RefreshedAt = refreshed
