@@ -93,6 +93,7 @@ type AuditedKey struct {
 type Thresholds struct {
 	StaleDays  int `json:"stale_days"`
 	MaxAgeDays int `json:"max_age_days"`
+	ExpiryDays int `json:"expiry_days"`
 }
 
 // SnapshotKey is the normalized key configuration used for historical diffs.
