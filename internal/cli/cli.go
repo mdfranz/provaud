@@ -21,7 +21,7 @@ Audits provider API keys. Read-only.
   openrouter   needs OPENROUTER_MANAGEMENT_KEY
   anthropic    needs ANTHROPIC_ADMIN_KEY (a Console Admin key)
 
-  --stale-days N     flag keys idle for more than N days (openrouter only; default 30)
+  --stale-days N     flag keys idle for more than N days (default 30)
   --max-age-days N   flag keys created more than N days ago (default 90)
   --expiry-days N    flag keys expiring within N days (default 14)
   --state-dir DIR    store snapshots under DIR (default: XDG state directory)
@@ -56,11 +56,6 @@ func parse(args []string) (options, error) {
 	}
 	if fs.NArg() > 0 {
 		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
-	staleSet := false
-	fs.Visit(func(f *flag.Flag) { staleSet = staleSet || f.Name == "stale-days" })
-	if staleSet && o.provider == "anthropic" {
-		return o, errors.New("--stale-days does not apply to anthropic: it does not report when a key was last used")
 	}
 	// The upper bound keeps the value within a time.Duration.
 	for _, n := range []int{o.thresholds.StaleDays, o.thresholds.MaxAgeDays, o.thresholds.ExpiryDays} {

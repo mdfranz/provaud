@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -23,10 +24,15 @@ const (
 
 // anthropicGaps are things this audit can never show.
 var anthropicGaps = []string{
-	"last use is unavailable: /api_keys does not return it, so no stale check ran",
 	"Admin API keys are not listed by /api_keys: review them in the Claude Console",
 	"per-key spend limits do not exist: review workspace limits in the Claude Console",
 }
+
+// Gaps that depend on whether usage analytics could be read.
+const (
+	gapInferredUse = "last use is inferred from daily usage analytics, which lag 4 to 24 hours and attribute keys only on Claude Console organizations"
+	gapIncomplete  = "usage data does not cover the stale window, so keys with no recorded use were not flagged stale"
+)
 
 // AuditAnthropic lists the organization's API keys and checks them.
 func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o Options) (model.Report, error) {
@@ -63,8 +69,27 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 		now = o.Now
 	}
 	at := now().UTC()
-	th.NoStale = true
 	normalized := normalizeAnthropic(t, org.ID, keys, at)
+	window, reason, err := applyUsage(ctx, c, normalized, th.StaleDays, at)
+	if err != nil {
+		return model.Report{}, err
+	}
+	gaps := slices.Clone(anthropicGaps)
+	// covered means the data can show a key was idle for the whole threshold.
+	covered := false
+	if window == nil {
+		th.NoStale = true
+		gaps = append(gaps, "last use is unavailable, so no stale check ran: "+reason)
+	} else {
+		covered = window.Complete && !window.Start.After(at.Add(-time.Duration(th.StaleDays)*day))
+		gaps = append(gaps, gapInferredUse)
+		if !covered {
+			gaps = append(gaps, gapIncomplete)
+		}
+		if !window.CostAvailable {
+			gaps = append(gaps, "cost per key is not available")
+		}
+	}
 	ids := []string{}
 	for _, k := range normalized {
 		if k.ContainerID != "" && !slices.Contains(ids, k.ContainerID) {
@@ -74,9 +99,10 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 	slices.Sort(ids)
 	report := model.Report{
 		Target: t.Name, Provider: t.Provider, OrgID: org.ID, GeneratedAt: at, Thresholds: th,
-		Coverage: model.Coverage{Gaps: anthropicGaps, WorkspaceIDs: ids},
-		Keys:     audit(normalized, checkAnthropic, th, at),
+		Coverage: model.Coverage{Gaps: gaps, WorkspaceIDs: ids},
+		Keys:     audit(normalized, anthropicChecker(covered), th, at),
 		Posture:  &posture,
+		Usage:    window,
 	}
 	if o.StateDir != "" {
 		report.Changes, err = snapshot(ctx, o.StateDir, report, key)
@@ -149,31 +175,55 @@ func normalizeAnthropic(t config.Target, orgID string, keys []anthropic.Key, now
 	return out
 }
 
-// checkAnthropic returns the findings for one key. An unrecognized status is
-// checked as if the key were active.
-func checkAnthropic(k model.Key, th model.Thresholds, now time.Time) []model.Finding {
-	f := []model.Finding{}
-	add := func(name string, sev model.Severity, detail string) {
-		f = append(f, model.Finding{Check: name, Severity: sev, Detail: detail})
-	}
-	switch k.Status {
-	case model.StatusArchived:
-		return f // permanent: there is nothing left to do
-	case model.StatusInactive:
-		add(CheckInactive, model.Low, "inactive; archive if no longer needed")
+// anthropicChecker returns the checks for one key. An unrecognized status is
+// checked as if the key were active. covered says whether a key with no
+// recorded use can be called stale.
+func anthropicChecker(covered bool) checker {
+	return func(k model.Key, th model.Thresholds, now time.Time) []model.Finding {
+		f := []model.Finding{}
+		add := func(name string, sev model.Severity, detail string) {
+			f = append(f, model.Finding{Check: name, Severity: sev, Detail: detail})
+		}
+		switch k.Status {
+		case model.StatusArchived:
+			return f // permanent: there is nothing left to do
+		case model.StatusInactive:
+			add(CheckInactive, model.Low, "inactive; archive if no longer needed")
+			return f
+		case model.StatusExpired:
+			add(CheckExpired, model.Low, "expired; archive")
+			return f
+		}
+
+		// Recorded use older than the threshold is only the latest use if the
+		// data since then is complete, so both cases need coverage.
+		limit := time.Duration(th.StaleDays) * day
+		stale := covered && now.Sub(k.CreatedAt) > limit && (k.LastUsedAt == nil || now.Sub(*k.LastUsedAt) > limit)
+		if stale {
+			sev := model.Medium
+			if k.ExpiresAt == nil {
+				sev = model.High
+			}
+			detail := fmt.Sprintf("no use in the last %d days", th.StaleDays)
+			if k.LastUsedAt != nil {
+				detail = fmt.Sprintf("idle %d days", int(now.Sub(*k.LastUsedAt)/day))
+			}
+			add(CheckStale, sev, detail)
+		}
+		if k.ExpiresAt == nil {
+			add(CheckNoExpiry, model.Medium, "never expires")
+		}
+		if detail, soon := expiringSoon(k, th, now); soon {
+			// A stale key can simply lapse; one in use needs a replacement.
+			sev := model.Medium
+			if stale {
+				sev = model.Low
+			}
+			add(CheckExpiring, sev, detail)
+		}
+		if detail, old := tooOld(k, th, now); old {
+			add(CheckOld, model.Medium, detail)
+		}
 		return f
-	case model.StatusExpired:
-		add(CheckExpired, model.Low, "expired; archive")
-		return f
 	}
-	if k.ExpiresAt == nil {
-		add(CheckNoExpiry, model.Medium, "never expires")
-	}
-	if detail, soon := expiringSoon(k, th, now); soon {
-		add(CheckExpiring, model.Medium, detail)
-	}
-	if detail, old := tooOld(k, th, now); old {
-		add(CheckOld, model.Medium, detail)
-	}
-	return f
 }

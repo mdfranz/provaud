@@ -30,6 +30,7 @@ const (
 // Sources of LastUsedAt.
 const (
 	LastUsedDirect      = "direct"
+	LastUsedInferred    = "inferred" // the end of the latest day with usage
 	LastUsedUnavailable = "unavailable"
 )
 
@@ -157,6 +158,16 @@ type SnapshotDiff struct {
 	Note       string        `json:"note"`
 }
 
+// UsageWindow is the usage data that LastUsedAt and UsageUSD were inferred from.
+type UsageWindow struct {
+	Start time.Time `json:"start"`
+	// DataRefreshedAt is nil when part of the window had no data.
+	DataRefreshedAt *time.Time `json:"data_refreshed_at"`
+	// Complete means the data can show that a key was not used.
+	Complete      bool `json:"complete"`
+	CostAvailable bool `json:"cost_available"`
+}
+
 // Posture describes how far the account can be audited and how risky the audit
 // credential itself is.
 type Posture struct {
@@ -178,4 +189,5 @@ type Report struct {
 	Keys        []AuditedKey  `json:"keys"`
 	Changes     *SnapshotDiff `json:"changes,omitempty"`
 	Posture     *Posture      `json:"posture,omitempty"`
+	Usage       *UsageWindow  `json:"usage_window,omitempty"`
 }
