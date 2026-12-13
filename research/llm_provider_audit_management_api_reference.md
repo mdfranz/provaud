@@ -140,7 +140,7 @@ When normalizing responses into a unified audit report, the following entities a
 | `owner_id` | `owner.user.id` / `owner.service_account.id` | `principal.user_id` / `principal.service_account_id` (`null` for workspace keys) | `creator_user_id` | Accountability & offboarding checks |
 | `status` | `status` (`active` / `inactive`) (unverified) | `status` | `disabled` (boolean) | Active vs. revoked state |
 | `created_at` | `created_at` (Unix epoch) | `created_at` | `created_at` (ISO-8601) | Key age calculation |
-| `last_used_at` | `last_used_at` (Unix epoch / `null`) | Not returned (live); infer via `/analytics/usage` by `api_key_id` (untested) | `last_used_at` (ISO-8601 / `null`; `null` means no usage since end of 2025) | Stale / unused key detection |
+| `last_used_at` | `last_used_at` (Unix epoch / `null`) | Not returned (live); inferred: latest `/analytics/usage` bucket for the `api_key_id` (join live; Console orgs only; unknown outside data coverage) | `last_used_at` (ISO-8601 / `null`; `null` means no usage since end of 2025) | Stale / unused key detection |
 | `expires_at` | `expires_at` (unverified on project keys; confirmed on Admin keys) | `expires_at` (`null` = non-expiring) | `expires_at` (ISO-8601 / `null`) | Non-expiring key detection |
 | `spend_limit_usd` | Project/org `spend_limit`; per-key `spend_limit` (unverified) | Enterprise per-member Spend Limits API; no per-key field found | `limit` + `limit_reset` | Unbounded spend exposure |
 
@@ -351,6 +351,39 @@ curl -sS -H "x-api-key: $ANTHROPIC_ADMIN_KEY" -H "anthropic-version: 2026-10-21"
 | `GET /v1/organizations/me` | 200 |
 | `GET /v1/organizations/compliance_settings` | 200, `state.type: enabled` |
 | `GET /v1/organizations/api_keys?limit=100` | 200 |
+| `GET /v1/organizations/users?limit=5` | 200 |
+| `GET /v1/organizations/invites?limit=5` | 200 |
+| `GET /v1/organizations/workspaces?limit=5` | 200 |
+| `GET /v1/organizations/workspaces?include_default=true&limit=5` | 200 (adds the default workspace) |
+| `GET /v1/organizations/rate_limits` | 200 |
+| `GET /v1/organizations/workspaces/{workspace_id}/rate_limits` | 200 |
+| `GET /v1/organizations/analytics/usage` (`anthropic-beta: analytics-usage-cost-2026-08-24`, `time_bucket_width=1d`, `group_by[]=api_key_id`) | 200 |
+| `GET /v1/organizations/analytics/cost` (`anthropic-beta: analytics-usage-cost-2026-08-24`, `time_bucket_width=1d`, `group_by[]=api_key_id`) | 200 |
+
+### Admin directory, workspaces, and rate limits
+
+* **Pagination differs by endpoint family:**
+  * `/v1/organizations/users`, `/v1/organizations/invites`, and `/v1/organizations/workspaces` return `data[]`, `first_id`, `last_id`, and `has_more`, and paginate via `after_id=<last_id>` (verified on `/workspaces?limit=1&after_id=...` returning a disjoint page).
+  * `/v1/organizations/rate_limits` and `/v1/organizations/workspaces/{workspace_id}/rate_limits` return `data[]` and `next_page` (nullable) instead of `first_id`/`last_id`/`has_more`.
+* **Observed item fields:**
+  * `/users`: `id`, `type`, `email`, `name`, `role`, `added_at`.
+  * `/invites`: `id`, `type`, `email`, `role`, `invited_at`, `expires_at`, `status`, `rbac_group_ids`, `accepted_at`.
+  * `/workspaces`: `id` (`wrkspc_...`), `type`, `name`, `created_at`, `archived_at` (nullable), `display_color`, `data_residency` (`allowed_inference_geos`, `default_inference_geo`, `workspace_geo`), `external_key_id` (nullable), `compartment_id`, `user_profile_id` (nullable), `inference_data_retention` (`type`), `tags`.
+  * `/rate_limits`: `id`, `type`, `group_type`, `group` (`id`, `type`), `models` (nullable array of model strings), `limits` (array of `{type, value}`).
+* **Workspace rate limits are override-only by default** (live; [List Workspace Rate Limits](https://platform.claude.com/docs/en/api/organization/workspaces/rate_limits/list)): a workspace with no overrides can return an empty list while inheriting organization limits. Pass `include_inherited=true` for effective limits. Entries have `group`, `group_type`, `limits`, `models`, `rate_limit_id`, `type`, `workspace_id`; each value has `type`, `value`, `org_limit`, `source`. `source.type` was `organization` for inherited values (live); `workspace` for overrides is from the docs, as no override existed. Pass the `next_page` cursor back as `page=<next_page>` (live).
+* **Default workspace behavior:** Passing `include_default=true` to `/v1/organizations/workspaces` adds the default workspace, but the object has **no `is_default` boolean field** — it uses a standard `wrkspc_...` ID, `type: "workspace"`, non-null `created_at`, and `name: "default"`. Diffing the list with and without `include_default=true` reliably identifies it without depending on display name.
+
+### Beta usage and cost analytics
+
+* Both `/v1/organizations/analytics/usage` and `/v1/organizations/analytics/cost` returned `200` with `anthropic-beta: analytics-usage-cost-2026-08-24`, `time_bucket_width=1d`, and `group_by[]=api_key_id`.
+* **Flat row shape:** `data[]` contains flat per-bucket, per-group rows (not nested `results[]`), each with `starting_at`, `ending_at`, `group`, and either `usage` or `cost`.
+  * `group` always includes all dimension keys (`api_key_id`, `workspace_id`, `model`, `actor`, `actor_type`, `inference_geo`, `service_tier`, `context_window`, `product`, `speed`, etc., plus `cost_type` and `token_type` on `/cost`), with ungrouped dimensions set to `null`.
+  * `usage` contains `requests`, `total_tokens`, `uncached_input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation` (`ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`), and `server_tool_use` (`web_search_requests`).
+  * `cost` contains `amount` (decimal string, in cents per docs), `list_amount` (decimal string), `currency` (`USD`), and `requests` (`int`).
+* **Pagination & freshness:** Top-level fields are `data[]`, `data_refreshed_at` (RFC 3339 timestamp or `null`), `has_more`, and `next_page` (opaque cursor passed via `page=<next_page>`, verified `200`). Per the [Usage and Cost Analytics API guide](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) (docs, not observed): `data_refreshed_at` is `null` and `data` is empty when no data is available for any part of the requested range; usage after it is missing or partial, and earlier usage might be too; `starting_at` must be on or after January 1, 2026 and within the last 365 days; one request spans at most 31 days.
+* **Freshness and range (live):** a range entirely in the future returned `200` with empty `data` and a **non-null** `data_refreshed_at`, so empty `data` alone says nothing: check that `data_refreshed_at` covers the range. A `null` value was not observed. A `starting_at` before January 1, 2026 and a span over 31 days each returned `400`. The 365-day lookback could not be tested.
+* **Key ID join:** `group.api_key_id` values match the `id` values returned by `GET /v1/organizations/api_keys`, so activity can be inferred per key on Console organizations. The result is the **latest bucket with usage for the key**, not an exact last-use time.
+* **Limits of inference:** periods without usage produce no rows (docs), so no matching row does not show a key is unused. Across every window since January 1, 2026, each usage `api_key_id` matched a listed key, and some listed keys had no rows at all (live). Report a key as stale only when the queried data covers the whole idle window; otherwise (`data_refreshed_at: null`, a window reaching before the earliest queryable date, or data still arriving) its stale status is unknown.
 
 ### Scopes
 
@@ -367,5 +400,5 @@ The review endpoints were not called.
 
 ### Gaps
 
-* The key list has no `last_used_at`, so stale keys cannot be found from it alone.
+* The `/api_keys` list has no `last_used_at`, so stale keys must be inferred from `/analytics/usage` (`group_by[]=api_key_id`, Console orgs only), and stale status stays unknown where the usage data does not cover the idle window.
 * `read:compliance_org_data` and `read:compliance_user_data` endpoints are unreachable with this key type.
