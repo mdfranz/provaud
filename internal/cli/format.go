@@ -36,8 +36,12 @@ func writeText(w io.Writer, r model.Report) error {
 	}
 	anthropic := r.Provider == "anthropic"
 	if anthropic {
-		fmt.Fprintf(&b, "Anthropic key audit: %d keys, %d flagged (old >%dd, expiring <=%dd)\n",
-			len(r.Keys), flagged, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
+		stale := ""
+		if !r.Thresholds.NoStale {
+			stale = fmt.Sprintf("stale >%dd, ", r.Thresholds.StaleDays)
+		}
+		fmt.Fprintf(&b, "Anthropic key audit: %d keys, %d flagged (%sold >%dd, expiring <=%dd)\n",
+			len(r.Keys), flagged, stale, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
 	} else {
 		fmt.Fprintf(&b, "OpenRouter key audit: %d keys, %d flagged (stale >%dd, old >%dd, expiring <=%dd)\n",
 			len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
@@ -51,8 +55,20 @@ func writeText(w io.Writer, r model.Report) error {
 		b.WriteByte('\n')
 		t := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 		header := []string{"RISK", "NAME", "STATUS", "AGE", "LAST USED", "EXPIRES", "LIMIT", "USAGE", "FINDINGS"}
+		// columns picks the cells of keyRow that the provider can fill.
+		columns := []int{0, 1, 2, 3, 4, 5, 6, 7, 8}
+		lookback := 0
 		if anthropic {
-			header = []string{"RISK", "NAME", "STATUS", "AGE", "EXPIRES", "FINDINGS"}
+			columns = []int{0, 1, 2, 3, 5, 8}
+			if r.Usage != nil {
+				lookback = int(r.GeneratedAt.Sub(r.Usage.Start) / (24 * time.Hour))
+				columns = []int{0, 1, 2, 3, 4, 5, 8}
+				if r.Usage.CostAvailable {
+					header[7] = fmt.Sprintf("COST %dd", lookback)
+					columns = []int{0, 1, 2, 3, 4, 5, 7, 8}
+				}
+			}
+			header = pick(header, columns)
 		}
 		if showWorkspace {
 			header = slices.Insert(header, 2, "WORKSPACE")
@@ -62,7 +78,15 @@ func writeText(w io.Writer, r model.Report) error {
 			row := keyRow(k, r.GeneratedAt)
 			workspace := k.ContainerName
 			if anthropic {
-				row = []string{row[0], row[1], row[2], row[3], row[5], row[8]}
+				// No match means no use as far as the data reaches, or
+				// unknown if it is incomplete.
+				if r.Usage != nil && k.LastUsedAt == nil {
+					row[4] = "unknown"
+					if r.Usage.Complete {
+						row[4] = "none to " + r.Usage.CoveredThrough.UTC().Format(time.DateOnly)
+					}
+				}
+				row = pick(row, columns)
 				// Workspace names are not collected yet.
 				workspace = k.ContainerID
 				if workspace == "" {
@@ -99,6 +123,14 @@ func writeText(w io.Writer, r model.Report) error {
 	}
 	_, err := w.Write(b.Bytes())
 	return err
+}
+
+func pick(cells []string, columns []int) []string {
+	out := make([]string, len(columns))
+	for i, c := range columns {
+		out[i] = cells[c]
+	}
+	return out
 }
 
 func writeChanges(b *bytes.Buffer, diff model.SnapshotDiff) error {
