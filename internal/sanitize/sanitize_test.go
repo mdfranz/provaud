@@ -11,7 +11,7 @@ func TestText(t *testing.T) {
 		{"plain", 10, "plain"},
 		{"a\x1b[31mred", 20, "a[31mred"},
 		{"a\nb\tc", 10, "a b c"},
-		{"a‮b​c\x00\u009b", 10, "abc"},
+		{"a\u202eb\u200bc\x00\u009b", 10, "abc"},
 		{"abcdef", 3, "abc…"},
 		{"abc", 3, "abc"},
 		{"a\xffb", 10, "a�b"},

@@ -18,7 +18,7 @@ func Text(s string, limit int) string {
 	n := 0
 	for _, r := range strings.ToValidUTF8(s, "�") {
 		switch {
-		case r == '\n' || r == '\r' || r == '\t' || r == ' ' || r == ' ':
+		case r == '\n' || r == '\r' || r == '\t' || r == '\u2028' || r == '\u2029':
 			r = ' '
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
 			continue
