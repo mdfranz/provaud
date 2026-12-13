@@ -5,6 +5,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,6 +48,28 @@ type Options struct {
 	Sleep     func(context.Context, time.Duration) error
 }
 
+// ErrNotReadOnly means a request that could change the account was refused.
+var ErrNotReadOnly = errors.New("provaud is read-only: only GET requests are sent")
+
+// readOnly refuses every method but GET before it reaches the network. Some
+// audit credentials can write, so the program has to hold that line itself.
+type readOnly struct{ next http.RoundTripper }
+
+// RoundTrip implements http.RoundTripper.
+func (r readOnly) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodGet {
+		if req.Body != nil {
+			_ = req.Body.Close() // a RoundTripper must close the body
+		}
+		return nil, ErrNotReadOnly
+	}
+	next := r.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	return next.RoundTrip(req)
+}
+
 // Client issues authenticated GET requests. It has no way to write.
 type Client struct {
 	name   string
@@ -76,7 +99,7 @@ func NewClient(name, defaultBaseURL string, secret secrets.Secret, auth func(htt
 		auth:   auth,
 		sleep:  o.Sleep,
 		http: &http.Client{
-			Transport: o.Transport,
+			Transport: readOnly{o.Transport},
 			Timeout:   o.Timeout,
 			// These APIs do not redirect; never carry the key elsewhere.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
