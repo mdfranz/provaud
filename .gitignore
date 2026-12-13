@@ -32,3 +32,10 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# provaud local state
+*.log
+*.db
+*.db-*
+*.sqlite
+/provaud
