@@ -30,7 +30,10 @@ type APIError = provider.APIError
 type Options = provider.Options
 
 // Client issues GET requests with a Console Admin key.
-type Client struct{ http *provider.Client }
+type Client struct {
+	http      *provider.Client
+	analytics *provider.Client // adds the beta header
+}
 
 // New returns a client. It rejects anything but a Console Admin key before any
 // request is made, without echoing it.
@@ -38,10 +41,16 @@ func New(key secrets.Secret, o Options) (*Client, error) {
 	if !strings.HasPrefix(key.Reveal(), AdminKeyPrefix) {
 		return nil, errors.New("anthropic: the credential is not a Console Admin API key (" + AdminKeyPrefix + "...)")
 	}
-	return &Client{provider.NewClient("anthropic", DefaultBaseURL, key, func(h http.Header, s secrets.Secret) {
-		h.Set("x-api-key", s.Reveal())
-		h.Set("anthropic-version", version)
-	}, o)}, nil
+	client := func(beta string) *provider.Client {
+		return provider.NewClient("anthropic", DefaultBaseURL, key, func(h http.Header, s secrets.Secret) {
+			h.Set("x-api-key", s.Reveal())
+			h.Set("anthropic-version", version)
+			if beta != "" {
+				h.Set("anthropic-beta", beta)
+			}
+		}, o)
+	}
+	return &Client{http: client(""), analytics: client(analyticsBeta)}, nil
 }
 
 // Organization returns the organization the key belongs to.

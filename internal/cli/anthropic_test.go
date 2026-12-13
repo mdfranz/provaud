@@ -89,7 +89,7 @@ func TestAnthropicAudit(t *testing.T) {
 	}
 	want := map[string][]string{
 		"key_EXAMPLE_OK":   {},
-		"key_EXAMPLE_OLD":  {"no-expiry", "old", "duplicate-name"},
+		"key_EXAMPLE_OLD":  {"stale", "no-expiry", "old", "duplicate-name"},
 		"key_EXAMPLE_OFF":  {"inactive", "duplicate-name"},
 		"key_EXAMPLE_GONE": {},
 		"key_EXAMPLE_PAST": {"expired"},
@@ -101,8 +101,8 @@ func TestAnthropicAudit(t *testing.T) {
 		}
 	}
 	for _, k := range report.Keys {
-		if k.LastUsedSource != model.LastUsedUnavailable || k.LastUsedAt != nil || k.UsageUSD != nil {
-			t.Errorf("%s reports data the API does not have: %+v", k.ID, k)
+		if k.LastUsedSource != model.LastUsedUnavailable || k.LastUsedAt != nil {
+			t.Errorf("%s reports a use that no data shows: %+v", k.ID, k)
 		}
 		if k.ID == "key_EXAMPLE_OLD" && (k.OwnerID != "svac_EXAMPLE" || k.OwnerType != "service_account" || k.ContainerID != "") {
 			t.Errorf("organization-scoped key: %+v", k)
@@ -112,8 +112,8 @@ func TestAnthropicAudit(t *testing.T) {
 		len(p.Findings) != 2 || p.Findings[0].Check != app.PostureComplianceOff {
 		t.Errorf("posture: %+v", report.Posture)
 	}
-	if strings.Contains(r.out, "stale_days") || strings.Contains(r.out, testanthropic.Key) {
-		t.Error("output has a stale threshold or the credential")
+	if strings.Contains(r.out, testanthropic.Key) {
+		t.Error("output has the credential")
 	}
 
 	log, err := os.ReadFile(filepath.Join(stateHome, "provaud", "provaud.log"))
@@ -180,12 +180,12 @@ func TestAnthropicTextAndFailures(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.errOut)
 	}
-	for _, want := range []string{"Anthropic key audit: 1 keys", "compliance-api-unknown", "admin-key-writable", "last use is unavailable"} {
+	for _, want := range []string{"Anthropic key audit: 1 keys", "compliance-api-unknown", "admin-key-writable", "LAST USED", "COST 90d"} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("output lacks %q:\n%s", want, r.out)
 		}
 	}
-	for _, unwanted := range []string{"LIMIT", "USAGE", "LAST USED", testanthropic.Key} {
+	for _, unwanted := range []string{"LIMIT", "USAGE", testanthropic.Key} {
 		if strings.Contains(r.out, unwanted) {
 			t.Errorf("output has %q", unwanted)
 		}
@@ -200,7 +200,174 @@ func TestAnthropicTextAndFailures(t *testing.T) {
 	if r := runAnthropic(t, s, t.TempDir()); r.code != 1 || r.out != "" {
 		t.Errorf("failed listing: %d %q", r.code, r.out)
 	}
-	if r := runAnthropic(t, s, t.TempDir(), "--stale-days", "5"); r.code != 2 {
-		t.Errorf("--stale-days: %d", r.code)
+}
+
+// idleKeys are all 2026-01-01 keys, so any without recent use is stale.
+func idleKeys(ids ...string) []map[string]any {
+	var keys []map[string]any
+	for _, id := range ids {
+		keys = append(keys, exampleKey(id, id, "active", map[string]any{"created_at": "2026-01-01T00:00:00Z"}))
+	}
+	return keys
+}
+
+func staleKeys(r model.Report) []string {
+	var ids []string
+	for id, checks := range checksByName(r) {
+		if slices.Contains(checks, "stale") {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func auditJSON(t *testing.T, s *testanthropic.Server, args ...string) model.Report {
+	t.Helper()
+	r := runAnthropic(t, s, t.TempDir(), append(args, "--json")...)
+	var report model.Report
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &report) != nil {
+		t.Fatalf("%+v", r)
+	}
+	return report
+}
+
+func TestAnthropicInferredUse(t *testing.T) {
+	s := testanthropic.New(t)
+	s.PageSize = 2 // several pages per span
+	s.Keys = idleKeys("key_EXAMPLE_NEW", "key_EXAMPLE_IDLE", "key_EXAMPLE_NONE")
+	// The clock is 2026-12-01, so the 90-day window spans three requests.
+	s.Usage = []map[string]any{
+		testanthropic.Row("2026-09-05", "key_EXAMPLE_IDLE", "usage", 3),
+		testanthropic.Row("2026-10-20", "key_EXAMPLE_IDLE", "usage", 1),
+		testanthropic.Row("2026-11-02", "", "usage", 9),
+		testanthropic.Row("2026-11-29", "key_EXAMPLE_NEW", "usage", 1),
+		testanthropic.Row("2026-12-01", "key_EXAMPLE_NEW", "usage", 1),
+	}
+	s.Cost = []map[string]any{
+		testanthropic.Row("2026-09-05", "key_EXAMPLE_IDLE", "cost", "150.000000"),
+		testanthropic.Row("2026-11-29", "key_EXAMPLE_IDLE", "cost", "100.500000"),
+	}
+	report := auditJSON(t, s)
+	if got := staleKeys(report); !slices.Equal(got, []string{"key_EXAMPLE_IDLE", "key_EXAMPLE_NONE"}) {
+		t.Errorf("stale: %v", got)
+	}
+	want := map[string]time.Time{
+		// Today's bucket has not ended, so it counts as now.
+		"key_EXAMPLE_NEW":  time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		"key_EXAMPLE_IDLE": time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC),
+	}
+	for _, k := range report.Keys {
+		at, used := want[k.ID]
+		switch {
+		case used && (k.LastUsedAt == nil || !k.LastUsedAt.Equal(at) || k.LastUsedSource != model.LastUsedInferred):
+			t.Errorf("%s last used: %v %s", k.ID, k.LastUsedAt, k.LastUsedSource)
+		case !used && k.LastUsedAt != nil:
+			t.Errorf("%s last used: %v", k.ID, k.LastUsedAt)
+		}
+		if usd := map[string]float64{"key_EXAMPLE_IDLE": 2.505}[k.ID]; k.UsageUSD == nil || *k.UsageUSD != usd {
+			t.Errorf("%s cost: %v, want %v", k.ID, k.UsageUSD, usd)
+		}
+	}
+	if w := report.Usage; w == nil || !w.Complete || !w.CostAvailable {
+		t.Errorf("window: %+v", w)
+	}
+	// A longer threshold reaches further back and clears the idle key.
+	if got := staleKeys(auditJSON(t, s, "--stale-days", "60")); !slices.Equal(got, []string{"key_EXAMPLE_NONE"}) {
+		t.Errorf("stale after 60 days: %v", got)
+	}
+}
+
+// Without data that covers the idle window, no key may be called stale.
+func TestAnthropicUnknownUse(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*testanthropic.Server)
+		args   []string
+		window bool
+	}{
+		"no data":         {change: func(s *testanthropic.Server) { s.Refreshed = "" }, window: true},
+		"old data":        {change: func(s *testanthropic.Server) { s.Refreshed = "2026-11-01T00:00:00Z" }, window: true},
+		"beyond the data": {change: func(*testanthropic.Server) {}, args: []string{"--stale-days", "400"}, window: true},
+		"refused": {change: func(s *testanthropic.Server) {
+			s.Fail["/v1/organizations/analytics/usage"] = []int{http.StatusForbidden}
+		}},
+		"no key is named": {change: func(s *testanthropic.Server) {
+			s.Usage = []map[string]any{testanthropic.Row("2026-11-02", "", "usage", 9)}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testanthropic.New(t)
+			s.Keys = idleKeys("key_EXAMPLE")
+			tc.change(s)
+			report := auditJSON(t, s, tc.args...)
+			if got := staleKeys(report); got != nil {
+				t.Errorf("stale: %v", got)
+			}
+			if (report.Usage != nil) != tc.window {
+				t.Errorf("window: %+v", report.Usage)
+			}
+			if gaps := strings.Join(report.Coverage.Gaps, "\n"); !strings.Contains(gaps, "stale") {
+				t.Errorf("no gap explains it: %s", gaps)
+			}
+		})
+	}
+}
+
+func TestAnthropicWithoutCost(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Keys = idleKeys("key_EXAMPLE")
+	s.Fail["/v1/organizations/analytics/cost"] = []int{http.StatusForbidden}
+	r := runAnthropic(t, s, t.TempDir())
+	if r.code != 0 || strings.Contains(r.out, "COST") || !strings.Contains(r.out, "none to 2026-") ||
+		!strings.Contains(r.out, "cost per key is not available") {
+		t.Errorf("%+v", r)
+	}
+	s.Fail["/v1/organizations/analytics/usage"] = []int{http.StatusBadRequest}
+	if r := runAnthropic(t, s, t.TempDir()); r.code != 1 {
+		t.Errorf("a rejected request must fail the audit: %+v", r)
+	}
+}
+
+// The clock is 2026-12-01 00:00 and the data stops 12 hours before it.
+func TestAnthropicStaleAsOfCoveredTime(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Refreshed = "2026-11-30T12:00:00Z"
+	s.Keys = idleKeys("key_EXAMPLE_IDLE")
+	// Old enough to be stale now, but not as of the data.
+	s.Keys = append(s.Keys, exampleKey("key_EXAMPLE_EDGE", "key_EXAMPLE_EDGE", "active",
+		map[string]any{"created_at": "2026-10-31T18:00:00Z"}))
+	report := auditJSON(t, s)
+	if got := staleKeys(report); !slices.Equal(got, []string{"key_EXAMPLE_IDLE"}) {
+		t.Errorf("stale: %v", got)
+	}
+	for _, k := range report.Keys {
+		for _, f := range k.Findings {
+			if f.Check == "stale" && !strings.Contains(f.Detail, "before "+s.Refreshed) {
+				t.Errorf("detail lacks the cutoff: %q", f.Detail)
+			}
+		}
+	}
+	if w := report.Usage; w == nil || w.CoveredThrough.Format(time.RFC3339) != s.Refreshed {
+		t.Errorf("window: %+v", w)
+	}
+}
+
+func TestAnthropicPartialCost(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Refreshed = "2026-11-01T00:00:00Z"
+	s.Keys = idleKeys("key_EXAMPLE_SPENT", "key_EXAMPLE_NONE")
+	s.Usage = []map[string]any{testanthropic.Row("2026-10-20", "key_EXAMPLE_SPENT", "usage", 1)}
+	s.Cost = []map[string]any{testanthropic.Row("2026-10-20", "key_EXAMPLE_SPENT", "cost", "100.000000")}
+	report := auditJSON(t, s)
+	if report.Usage == nil || report.Usage.CostAvailable {
+		t.Errorf("window: %+v", report.Usage)
+	}
+	for _, k := range report.Keys {
+		if k.UsageUSD != nil {
+			t.Errorf("%s has a partial cost: %v", k.ID, *k.UsageUSD)
+		}
+	}
+	if r := runAnthropic(t, s, t.TempDir()); strings.Contains(r.out, "COST") {
+		t.Errorf("cost column shown:\n%s", r.out)
 	}
 }
