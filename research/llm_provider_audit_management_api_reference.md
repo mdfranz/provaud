@@ -45,7 +45,7 @@ Anthropic has **two distinct key types** relevant to auditing, created in differ
 * **Credential Type:** Management API Key (separate from inference keys). The management key prefix is **(unverified)**.
 * **Creation Path:** `https://openrouter.ai/settings/management-keys` (org or personal keys) or *Workspace → Keys → Management keys* (workspace keys) → *New key*. Org keys require an Organization Admin; workspace keys require a Workspace or Organization Admin.
 * **Read-Only Configuration:**
-  * Set a name and expiration, then **Access level → Custom**, and grant **Read Only** per resource (a separate one-click "Read Only" preset is **(unverified)**). Scope is organization, workspace, or personal.
+  * Set a name and expiration, then **Access level → Custom**, and grant **Read Only** per resource (the docs also list "Read/write" and "Read only" access levels; "Read only" keys get 403 on writes). Scope is organization, workspace, or personal.
   * Grants relevant to a read-only audit:
     * `API keys` (Read Only)
     * `Workspaces` and `Budgets` (Read Only; separate resources)
@@ -55,7 +55,7 @@ Anthropic has **two distinct key types** relevant to auditing, created in differ
     * `Generations` (Read Only), required for `/generation`
 * **Operational Notes:**
   * Grants and scope are **fixed at creation**; to change them, create a new key and delete the old one. Requests are authorized by the key's own scope and grants, not the creator's role.
-  * `/api/v1/keys` returns standard API keys only: **not** management keys or OAuth-created keys.
+  * `/api/v1/keys` did not return the management key used to call it (tested 2026-12-13), so audit management keys in the console. The docs say OAuth-created keys are also omitted, but a key named `OAuth: ...` was returned in testing, so do not rely on that.
 
 ---
 
@@ -99,12 +99,12 @@ Anthropic has **two distinct key types** relevant to auditing, created in differ
 
 | Category | Method & Endpoint | Purpose & Key Query Parameters |
 | :--- | :--- | :--- |
-| **API Key Inventory** | `GET /api/v1/keys`<br>`GET /api/v1/keys/{hash}`<br>`GET /api/v1/key` (current-key metadata; the path `/auth/key` is **(unverified)**) | Paginated (`offset`; up to 100 per page; no `limit` param). Params: `workspace_id`, `include_disabled`, `include_expired`, `tag`, `creator_user_id`. **An org-scoped key sees only the default workspace unless `workspace_id` is set; enumerate every workspace.** Disabled and expired keys are excluded by default. Fields: `hash`, `name`, `label`, `disabled`, `limit`, `limit_remaining`, `limit_reset`, `include_byok_in_limit`, `usage*`, `byok_usage*`, `created_at`, `updated_at`, `last_used_at`, `expires_at`, `creator_user_id`, `workspace_id`, `tags`. |
+| **API Key Inventory** | `GET /api/v1/keys`<br>`GET /api/v1/keys/{hash}`<br>`GET /api/v1/key` (current-key metadata; no `created_at` or `last_used_at`) | Paginated (`offset`; up to 100 per page; no `limit` param). Params: `workspace_id`, `include_disabled`, `include_expired`, `tag`, `creator_user_id`. **An org-scoped key sees only the default workspace unless `workspace_id` is set; enumerate every workspace.** Disabled and expired keys are excluded by default. Fields: `hash`, `name`, `label`, `disabled`, `limit`, `limit_remaining`, `limit_reset`, `include_byok_in_limit`, `usage*`, `byok_usage*`, `created_at`, `updated_at`, `last_used_at`, `expires_at`, `creator_user_id`, `workspace_id`, `tags`. |
 | **Workspaces** | `GET /api/v1/workspaces` (`offset`, `limit` 1–100) | Workspaces plus config fields such as `include_byok_in_budgets` (settings fields omitted without permission). |
-| **Budgets** | List workspace budgets (path **unverified**, e.g. `/workspaces/{ref}/budgets`) | Budgets configured for a workspace. |
-| **Org Governance** | "Get organization settings" and "List organization members" (paths **unverified**, e.g. `/organization/settings`, `/organization/members`) | Require org-scoped key with the matching grants. SCIM is a separate permission resource. |
+| **Budgets** | `GET /api/v1/workspaces/{workspace_ref}/budgets` | Budgets configured for a workspace. |
+| **Org Governance** | `GET /api/v1/organization/settings`<br>`GET /api/v1/organization/members` | Require org-scoped key with the matching grants. SCIM is a separate permission resource. |
 | **Credits** | `GET /api/v1/credits` (needs Billing Read Only) | Prepaid balance and usage. |
-| **Activity & Analytics** | `GET /api/v1/activity`<br>"Query analytics data" (path **unverified**, e.g. `POST /analytics/query`) | `/activity`: last 30 completed UTC days. Params: `date`, `api_key_hash`, `user_id` (org accounts), `workspace_id`, `group_by=workspace`. Rows: `date`, `model`, `provider_name`, `usage`, `byok_usage_inference`, `requests`, `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `cached_tokens`. |
+| **Activity & Analytics** | `GET /api/v1/activity`<br>`GET /api/v1/analytics/meta`<br>`POST /api/v1/analytics/query` | `/activity`: last 30 completed UTC days. Params: `date`, `api_key_hash`, `user_id` (org accounts), `workspace_id`, `group_by=workspace`. Rows: `date`, `model`, `provider_name`, `usage`, `byok_usage_inference`, `requests`, `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `cached_tokens`. |
 | **Request Lookup** | `GET /api/v1/generation?id={generation_id}` (needs Generations grant) | Per-request metadata, routed provider, token counts and cost. |
 
 ---
@@ -244,4 +244,72 @@ The hosted response has no `expires_at` or `status` field (live).
 ### Related endpoint
 
 `GET /admin/api/v1/models` works with a Platform key (live).
+
+---
+
+## 6. OpenRouter: Investigating and Handling Flagged Keys
+
+**Evidence levels:** the read calls below were tested with a management key on 2026-12-13 UTC. The remediation writes (disable, delete) come from the docs and were **not tested**.
+
+### Step 1: Inventory
+
+1. `GET /api/v1/workspaces`
+2. For each workspace: `GET /api/v1/keys?workspace_id={id}&include_disabled=true&include_expired=true&offset=0`. Page by 100.
+
+Use `created_at`, `last_used_at`, `expires_at`, `disabled`, `creator_user_id`. A `null` `last_used_at` means no usage recorded since the end of 2025 (docs).
+
+### Step 2: Flag
+
+Thresholds are suggestions; set them by policy.
+
+| Flag | Rule | Priority |
+| :--- | :--- | :--- |
+| Unfamiliar source | Country or origin not expected for that key | Immediate |
+| Stale, no expiry | Idle > 30 days and `expires_at == null` | High |
+| No expiry | `expires_at == null` | Medium |
+| Stale | Idle > 30 days, still usable | Medium |
+| Expiring soon | `expires_at` within 7 days and recently used | Plan rotation |
+| Expired or disabled | Past `expires_at`, or `disabled` | Cleanup |
+
+### Step 3: Where was it used from?
+
+The key record has no source information. Query analytics instead:
+
+```bash
+curl -sS https://openrouter.ai/api/v1/analytics/query \
+  -H "Authorization: Bearer $OPENROUTER_MGMT" -H 'Content-Type: application/json' \
+  -d '{"metrics":["request_count"],
+       "dimensions":["api_key_id","country"],
+       "time_range":{"start":"<ISO-8601>","end":"<ISO-8601>"},
+       "limit":500}'
+```
+
+* Repeat with `app` and `origin` in place of `country`. Add `"granularity":"day"` to date each row.
+* `country` and `origin` queries are limited to **31 days per call**; read older history in windows. `app` with daily granularity accepted a longer range.
+* Results identify keys by **name** in `api_key_id`, so give keys unique names.
+* **No IP address or device** dimension was listed by `/analytics/meta`.
+* How `country` is derived is unconfirmed (it may reflect a server or VPN). `app` and `origin` are likely client-supplied, so blank or `Unknown` is common and values can be spoofed. Treat all three as leads, not proof.
+
+### Step 4: Respond
+
+**Unfamiliar source**
+1. Ask the key's owner whether travel, a VPN or a cloud host explains it. If yes, record it as expected.
+2. If not, or nobody can say, disable the key at once (`PATCH /api/v1/keys/{hash}` with `{"disabled": true}`).
+3. Compare daily request counts, models and countries to find when the unexpected use began.
+4. Issue a replacement with an expiry, update the legitimate consumers, then delete the old key.
+5. Find where the old key may have leaked (repositories, logs, shared config).
+
+**Stale or never-expiring**
+1. Confirm ownership.
+2. Disable first, wait a grace period (e.g. 7 days) to see what breaks, then `DELETE /api/v1/keys/{hash}`.
+3. Replace any key still needed with one that has an expiry (expiry is fixed at creation).
+
+**Expiring soon:** create the replacement and move consumers before the expiry; afterwards requests fail with 401.
+
+Writes need a read/write management key. Keep the auditing key read-only and use a separate, short-lived key (or the console) for remediation.
+
+### What this cannot cover
+
+* **Management keys** are not listed by the API: review them in the console.
+* **No audit log** endpoint was found, so there is no record here of who created, changed or deleted a key.
 
