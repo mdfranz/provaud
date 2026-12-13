@@ -17,6 +17,7 @@ const (
 	CheckStale         = "stale"
 	CheckOld           = "old"
 	CheckDisabled      = "disabled"
+	CheckInactive      = "inactive"
 	CheckExpired       = "expired"
 	CheckDuplicateName = "duplicate-name"
 )
@@ -27,16 +28,22 @@ var lastUsedSince = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 const day = 24 * time.Hour
 
-// audit runs every check and orders keys worst first.
-func audit(keys []model.Key, th model.Thresholds, now time.Time) []model.AuditedKey {
+// checker returns the findings for one key.
+type checker func(model.Key, model.Thresholds, time.Time) []model.Finding
+
+// audit runs the checks and orders keys worst first. Archived keys are gone for
+// good, so they do not count towards duplicate names.
+func audit(keys []model.Key, check checker, th model.Thresholds, now time.Time) []model.AuditedKey {
 	names := map[string]int{}
 	for _, k := range keys {
-		names[k.Name]++
+		if k.Status != model.StatusArchived {
+			names[k.Name]++
+		}
 	}
 	out := make([]model.AuditedKey, 0, len(keys))
 	for _, k := range keys {
 		f := check(k, th, now)
-		if n := names[k.Name]; n > 1 {
+		if n := names[k.Name]; n > 1 && k.Status != model.StatusArchived {
 			f = append(f, model.Finding{Check: CheckDuplicateName, Severity: model.Low, Detail: fmt.Sprintf("%d keys share this name", n)})
 		}
 		slices.SortStableFunc(f, func(a, b model.Finding) int { return b.Severity.Rank() - a.Severity.Rank() })
@@ -91,13 +98,18 @@ func check(k model.Key, th model.Thresholds, now time.Time) []model.Finding {
 	switch {
 	case k.SpendLimitUSD == nil:
 		add(CheckNoLimit, model.High, "no spend limit")
-	case !k.LimitHasBYOK && k.BYOKUsageUSD > 0:
+	case !k.LimitHasBYOK && k.BYOKUsageUSD != nil && *k.BYOKUsageUSD > 0:
 		add(CheckBYOKUnlimited, model.Medium, "BYOK usage does not count against the limit")
 	}
-	if age := now.Sub(k.CreatedAt); age > time.Duration(th.MaxAgeDays)*day {
-		add(CheckOld, model.Medium, fmt.Sprintf("created %d days ago", int(age/day)))
+	if detail, old := tooOld(k, th, now); old {
+		add(CheckOld, model.Medium, detail)
 	}
 	return f
+}
+
+func tooOld(k model.Key, th model.Thresholds, now time.Time) (string, bool) {
+	age := now.Sub(k.CreatedAt)
+	return fmt.Sprintf("created %d days ago", int(age/day)), age > time.Duration(th.MaxAgeDays)*day
 }
 
 func staleness(k model.Key, limit time.Duration, now time.Time) (bool, string) {

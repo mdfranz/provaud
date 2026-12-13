@@ -12,7 +12,7 @@ func TestCheck(t *testing.T) {
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	ago := func(days int) time.Time { return now.Add(-time.Duration(days) * day) }
 	ptr := func(t time.Time) *time.Time { return &t }
-	limit := 5.0
+	limit, one := 5.0, 1.0
 	// healthy has no findings; each case changes one thing.
 	healthy := model.Key{
 		Status: model.StatusActive, CreatedAt: ago(10), LastUsedAt: ptr(ago(1)),
@@ -26,8 +26,8 @@ func TestCheck(t *testing.T) {
 		"no expiry":          {func(k *model.Key) { k.ExpiresAt = nil }, []string{"no-expiry:medium"}},
 		"no limit":           {func(k *model.Key) { k.SpendLimitUSD = nil }, []string{"no-limit:high"}},
 		"byok unused":        {func(k *model.Key) { k.LimitHasBYOK = false }, nil},
-		"byok used":          {func(k *model.Key) { k.BYOKUsageUSD = 1 }, []string{"byok-uncapped:medium"}},
-		"byok counted":       {func(k *model.Key) { k.BYOKUsageUSD = 1; k.LimitHasBYOK = true }, nil},
+		"byok used":          {func(k *model.Key) { k.BYOKUsageUSD = &one }, []string{"byok-uncapped:medium"}},
+		"byok counted":       {func(k *model.Key) { k.BYOKUsageUSD = &one; k.LimitHasBYOK = true }, nil},
 		"idle at threshold":  {func(k *model.Key) { k.LastUsedAt = ptr(ago(30)); k.CreatedAt = ago(40) }, nil},
 		"idle past":          {func(k *model.Key) { k.LastUsedAt = ptr(ago(31)); k.CreatedAt = ago(40) }, []string{"stale:medium"}},
 		"idle no expiry":     {func(k *model.Key) { k.LastUsedAt = ptr(ago(31)); k.ExpiresAt = nil }, []string{"stale:high", "no-expiry:medium"}},
@@ -59,7 +59,7 @@ func TestAuditOrderAndDuplicates(t *testing.T) {
 	k := func(name string, limit *float64) model.Key {
 		return model.Key{Name: name, Status: model.StatusActive, CreatedAt: now, ExpiresAt: &now, SpendLimitUSD: limit}
 	}
-	got := audit([]model.Key{k("b", &limit), k("z", nil), k("a", &limit), k("a", &limit)}, model.Thresholds{StaleDays: 30, MaxAgeDays: 90}, now)
+	got := audit([]model.Key{k("b", &limit), k("z", nil), k("a", &limit), k("a", &limit)}, check, model.Thresholds{StaleDays: 30, MaxAgeDays: 90}, now)
 	var names []string
 	for _, a := range got {
 		names = append(names, a.Name)

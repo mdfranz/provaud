@@ -1,0 +1,76 @@
+package anthropic
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mdfranz/provaud/internal/secrets"
+	"github.com/mdfranz/provaud/internal/testanthropic"
+)
+
+func client(t *testing.T, url string) *Client {
+	t.Helper()
+	c, err := New(secrets.New(testanthropic.Key), Options{
+		BaseURL: url, Sleep: func(context.Context, time.Duration) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestRejectsOtherKeys(t *testing.T) {
+	for _, key := range []string{"sk-ant-api03-EXAMPLE", "sk-ant-api01-EXAMPLE", "EXAMPLE"} {
+		_, err := New(secrets.New(key), Options{})
+		if err == nil || strings.Contains(err.Error(), key) {
+			t.Errorf("New(%q) error = %v", key, err)
+		}
+	}
+}
+
+func TestAPIKeysPaginates(t *testing.T) {
+	s := testanthropic.New(t)
+	s.PageSize = 2
+	for _, id := range []string{"key_EXAMPLE_1", "key_EXAMPLE_2", "key_EXAMPLE_3", "key_EXAMPLE_4", "key_EXAMPLE_5"} {
+		s.Keys = append(s.Keys, map[string]any{"id": id, "name": "example\x1b\nname"})
+	}
+	s.Fail["/v1/organizations/api_keys"] = []int{http.StatusTooManyRequests, 529}
+	keys, err := client(t, s.URL).APIKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 5 || keys[4].ID != "key_EXAMPLE_5" || keys[0].Name != "example name" {
+		t.Errorf("keys: %+v", keys)
+	}
+	requests := s.Requests()
+	if len(requests) != 5 || !strings.Contains(requests[4], "after_id=key_EXAMPLE_4") {
+		t.Errorf("requests: %q", requests)
+	}
+	for _, r := range requests {
+		if strings.Contains(r, "workspace_id") {
+			t.Errorf("workspace filter hides organization-scoped keys: %s", r)
+		}
+	}
+}
+
+func TestAPIKeysRejectsRepeats(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Keys = []map[string]any{{"id": "key_EXAMPLE"}, {"id": "key_EXAMPLE"}}
+	if _, err := client(t, s.URL).APIKeys(context.Background()); err == nil {
+		t.Error("a repeated key was accepted")
+	}
+}
+
+func TestErrorRedactsKey(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Fail["/v1/organizations/me"] = []int{http.StatusForbidden}
+	_, err := client(t, s.URL).Organization(context.Background())
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden || strings.Contains(err.Error(), testanthropic.Key) {
+		t.Errorf("error = %v", err)
+	}
+}

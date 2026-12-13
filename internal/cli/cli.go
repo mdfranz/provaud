@@ -14,17 +14,21 @@ import (
 	"github.com/mdfranz/provaud/internal/model"
 )
 
-const usage = `usage: provaud audit openrouter [flags]
+const usage = `usage: provaud audit <openrouter|anthropic> [flags]
 
-Audits OpenRouter API keys. Read-only. Needs OPENROUTER_MANAGEMENT_KEY.
+Audits provider API keys. Read-only.
 
-  --stale-days N     flag keys idle for more than N days (default 30)
+  openrouter   needs OPENROUTER_MANAGEMENT_KEY
+  anthropic    needs ANTHROPIC_ADMIN_KEY (a Console Admin key)
+
+  --stale-days N     flag keys idle for more than N days (openrouter only; default 30)
   --max-age-days N   flag keys created more than N days ago (default 90)
   --state-dir DIR    store snapshots under DIR (default: XDG state directory)
   --json             print the full report as JSON
 `
 
 type options struct {
+	provider   string
 	thresholds model.Thresholds
 	stateDir   string
 	json       bool
@@ -35,9 +39,10 @@ func parse(args []string) (options, error) {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		return o, flag.ErrHelp
 	}
-	if len(args) < 2 || args[0] != "audit" || args[1] != "openrouter" {
+	if len(args) < 2 || args[0] != "audit" || (args[1] != "openrouter" && args[1] != "anthropic") {
 		return o, errors.New("unknown command")
 	}
+	o.provider = args[1]
 	fs := flag.NewFlagSet("provaud", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.IntVar(&o.thresholds.StaleDays, "stale-days", 30, "")
@@ -49,6 +54,11 @@ func parse(args []string) (options, error) {
 	}
 	if fs.NArg() > 0 {
 		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	staleSet := false
+	fs.Visit(func(f *flag.Flag) { staleSet = staleSet || f.Name == "stale-days" })
+	if staleSet && o.provider == "anthropic" {
+		return o, errors.New("--stale-days does not apply to anthropic: it does not report when a key was last used")
 	}
 	// The upper bound keeps the value within a time.Duration.
 	for _, n := range []int{o.thresholds.StaleDays, o.thresholds.MaxAgeDays} {
@@ -79,14 +89,14 @@ func Run(ctx context.Context, args []string, env Env) int {
 		_, _ = fmt.Fprintf(env.Stderr, "provaud: %v\n%s", err, usage)
 		return 2
 	}
-	if err := auditOpenRouter(ctx, opts, env); err != nil {
+	if err := runAudit(ctx, opts, env); err != nil {
 		_, _ = fmt.Fprintln(env.Stderr, "provaud:", err)
 		return 1
 	}
 	return 0
 }
 
-func auditOpenRouter(ctx context.Context, opts options, env Env) (err error) {
+func runAudit(ctx context.Context, opts options, env Env) (err error) {
 	path, err := logging.Path(env.Getenv)
 	if err != nil {
 		return err
@@ -112,7 +122,11 @@ func auditOpenRouter(ctx context.Context, opts options, env Env) (err error) {
 	if err != nil {
 		return err
 	}
-	report, err := app.AuditOpenRouter(ctx, config.OpenRouter(), opts.thresholds, o)
+	audit, target := app.AuditOpenRouter, config.OpenRouter()
+	if opts.provider == "anthropic" {
+		audit, target = app.AuditAnthropic, config.Anthropic()
+	}
+	report, err := audit(ctx, target, opts.thresholds, o)
 	if err != nil {
 		return err
 	}

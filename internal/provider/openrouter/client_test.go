@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mdfranz/provaud/internal/provider"
 	"github.com/mdfranz/provaud/internal/secrets"
 	"github.com/mdfranz/provaud/internal/testrouter"
 )
@@ -107,7 +108,7 @@ func TestRetry(t *testing.T) {
 	if _, err := client(s.URL, &waits).Keys(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
-	want := []time.Duration{7 * time.Second, 2 * time.Second, maxWait}
+	want := []time.Duration{7 * time.Second, 2 * time.Second, provider.MaxWait}
 	if len(waits) != 3 || waits[0] != want[0] || waits[1] != want[1] || waits[2] != want[2] {
 		t.Errorf("waits = %v, want %v", waits, want)
 	}

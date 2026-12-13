@@ -26,6 +26,11 @@ func snapshot(ctx context.Context, dir string, report model.Report, credential s
 	if err != nil {
 		return nil, err
 	}
+	// A different organization would read as every key replaced, and may mean
+	// the wrong credential was used.
+	if previous != nil && previous.OrgID != current.OrgID {
+		return nil, errors.New("the credential reached a different organization than the previous snapshot; use another --state-dir if this is intended")
+	}
 	diff := compareSnapshots(previous, current)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -38,6 +43,7 @@ func snapshot(ctx context.Context, dir string, report model.Report, credential s
 
 func captureSnapshot(report model.Report, credential secrets.Secret) (store.Snapshot, error) {
 	current := store.Snapshot{
+		OrgID:        report.OrgID,
 		GeneratedAt:  report.GeneratedAt,
 		Partial:      report.Coverage.Partial,
 		WorkspaceIDs: report.Coverage.WorkspaceIDs,
@@ -57,12 +63,21 @@ func captureSnapshot(report model.Report, credential secrets.Secret) (store.Snap
 		if strings.Contains(k.ID, value) || strings.Contains(k.ContainerID, value) {
 			return store.Snapshot{}, errors.New("key identifier or workspace contains the audit credential")
 		}
+		if strings.Contains(k.OwnerID, value) || strings.Contains(k.Status, value) {
+			return store.Snapshot{}, errors.New("key owner or status contains the audit credential")
+		}
 		seen[k.ID] = true
-		current.Keys = append(current.Keys, model.SnapshotKey{
+		key := model.SnapshotKey{
 			ID: k.ID, Name: strings.ReplaceAll(k.Name, value, "[redacted]"), ContainerID: k.ContainerID,
 			Disabled: k.Disabled, ExpiresAt: k.ExpiresAt, SpendLimitUSD: k.SpendLimitUSD,
 			LimitReset: strings.ReplaceAll(k.LimitReset, value, "[redacted]"), LimitHasBYOK: k.LimitHasBYOK,
-		})
+		}
+		// Only organization-scoped providers record these: adding them to
+		// workspace snapshots would report every older key as changed.
+		if report.OrgID != "" {
+			key.Status, key.OwnerID = k.Status, k.OwnerID
+		}
+		current.Keys = append(current.Keys, key)
 	}
 	return current, nil
 }
@@ -81,7 +96,7 @@ func compareSnapshots(previous *store.Snapshot, current store.Snapshot) model.Sn
 	case previous.Partial != current.Partial:
 		diff.Status, diff.Reason = model.SnapshotSkipped, "coverage changed between workspace and organization scope"
 		return diff
-	case !overlaps(previous.WorkspaceIDs, current.WorkspaceIDs):
+	case current.OrgID == "" && !overlaps(previous.WorkspaceIDs, current.WorkspaceIDs):
 		diff.Status, diff.Reason = model.SnapshotSkipped, "no workspace IDs overlap with the previous snapshot"
 		return diff
 	}
@@ -119,6 +134,12 @@ func overlaps(previous, current []string) bool {
 
 func changedFields(before, after model.SnapshotKey) []string {
 	var fields []string
+	if before.Status != after.Status {
+		fields = append(fields, "status")
+	}
+	if before.OwnerID != after.OwnerID {
+		fields = append(fields, "owner_id")
+	}
 	if before.Disabled != after.Disabled {
 		fields = append(fields, "disabled")
 	}

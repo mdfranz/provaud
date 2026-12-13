@@ -14,6 +14,7 @@ import (
 	"github.com/mdfranz/provaud/internal/config"
 	"github.com/mdfranz/provaud/internal/logging"
 	"github.com/mdfranz/provaud/internal/model"
+	"github.com/mdfranz/provaud/internal/provider/anthropic"
 	"github.com/mdfranz/provaud/internal/provider/openrouter"
 )
 
@@ -22,6 +23,7 @@ type Options struct {
 	Getenv     func(string) string
 	Log        *slog.Logger
 	OpenRouter openrouter.Options
+	Anthropic  anthropic.Options
 	Now        func() time.Time
 	StateDir   string
 }
@@ -101,7 +103,7 @@ func AuditOpenRouter(ctx context.Context, t config.Target, th model.Thresholds, 
 	slices.Sort(coverage.WorkspaceIDs)
 	report := model.Report{
 		Target: t.Name, Provider: t.Provider, GeneratedAt: at, Thresholds: th, Coverage: coverage,
-		Keys: audit(normalize(t, ws, all, at), th, at),
+		Keys: audit(normalize(t, ws, all, at), check, th, at),
 	}
 	if o.StateDir != "" {
 		report.Changes, err = snapshot(ctx, o.StateDir, report, key)
@@ -125,7 +127,7 @@ func normalize(t config.Target, workspaces []openrouter.Workspace, keys []openro
 			Disabled:  k.Disabled,
 			CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, LastUsedSource: model.LastUsedDirect,
 			ExpiresAt: k.ExpiresAt, SpendLimitUSD: k.Limit, LimitHasBYOK: k.IncludeBYOKInLimit,
-			UsageUSD: k.Usage, BYOKUsageUSD: k.BYOKUsage,
+			UsageUSD: &k.Usage, BYOKUsageUSD: &k.BYOKUsage,
 		}
 		if k.CreatorUserID != nil {
 			n.CreatedBy = *k.CreatorUserID

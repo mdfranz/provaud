@@ -10,8 +10,11 @@ import (
 	"github.com/mdfranz/provaud/internal/secrets"
 )
 
-// OpenRouterKeyVar holds the OpenRouter management key.
-const OpenRouterKeyVar = "OPENROUTER_MANAGEMENT_KEY"
+// Credential variables. Inference key variables are never read.
+const (
+	OpenRouterKeyVar = "OPENROUTER_MANAGEMENT_KEY"
+	AnthropicKeyVar  = "ANTHROPIC_ADMIN_KEY"
+)
 
 // StateDir resolves the directory for local audit history.
 func StateDir(override string, getenv func(string) string) (string, error) {
@@ -41,6 +44,15 @@ func OpenRouter() Target {
 		Name:        "openrouter",
 		Provider:    "openrouter",
 		Credentials: map[string]string{"management": "env://" + OpenRouterKeyVar},
+	}
+}
+
+// Anthropic returns the implicit Anthropic target.
+func Anthropic() Target {
+	return Target{
+		Name:        "anthropic",
+		Provider:    "anthropic",
+		Credentials: map[string]string{"admin": "env://" + AnthropicKeyVar},
 	}
 }
 
