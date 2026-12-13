@@ -35,6 +35,7 @@ func writeText(w io.Writer, r model.Report) error {
 		workspaces[k.ContainerID] = true
 	}
 	anthropic := r.Provider == "anthropic"
+	openAI := r.Provider == "openai"
 	if anthropic {
 		stale := ""
 		if !r.Thresholds.NoStale {
@@ -43,8 +44,12 @@ func writeText(w io.Writer, r model.Report) error {
 		fmt.Fprintf(&b, "Anthropic key audit: %d keys, %d flagged (%sold >%dd, expiring <=%dd)\n",
 			len(r.Keys), flagged, stale, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
 	} else {
-		fmt.Fprintf(&b, "OpenRouter key audit: %d keys, %d flagged (stale >%dd, old >%dd, expiring <=%dd)\n",
-			len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
+		name := "OpenRouter"
+		if openAI {
+			name = "OpenAI"
+		}
+		fmt.Fprintf(&b, "%s key audit: %d keys, %d flagged (stale >%dd, old >%dd, expiring <=%dd)\n",
+			name, len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
 	}
 	if r.Coverage.Partial {
 		fmt.Fprintf(&b, "PARTIAL COVERAGE: %s\n", r.Coverage.Reason)
@@ -70,8 +75,18 @@ func writeText(w io.Writer, r model.Report) error {
 			}
 			header = pick(header, columns)
 		}
+		container := "WORKSPACE"
+		if openAI {
+			// Spend limits and usage are not collected.
+			columns = []int{0, 1, 2, 3, 4, 5, 8}
+			header = pick(header, columns)
+			container = "PROJECT"
+		}
 		if showWorkspace {
-			header = slices.Insert(header, 2, "WORKSPACE")
+			header = slices.Insert(header, 2, container)
+		}
+		if openAI {
+			header = slices.Insert(header, 2, "CLASS")
 		}
 		fmt.Fprintln(t, strings.Join(header, "\t"))
 		for _, k := range r.Keys {
@@ -93,8 +108,20 @@ func writeText(w io.Writer, r model.Report) error {
 					workspace = "(organization)"
 				}
 			}
+			if openAI {
+				row = pick(row, columns)
+				if k.ContainerID == "" {
+					workspace = "(organization)"
+					if k.Class != "admin" {
+						workspace = "(unknown)"
+					}
+				}
+			}
 			if showWorkspace {
 				row = slices.Insert(row, 2, sanitize.Text(workspace, nameWidth))
+			}
+			if openAI {
+				row = slices.Insert(row, 2, k.Class)
 			}
 			fmt.Fprintln(t, strings.Join(row, "\t"))
 		}
@@ -226,6 +253,7 @@ func writeTally(b *bytes.Buffer, keys []model.AuditedKey) {
 		"disabled": "disabled; delete if unneeded", "expired": "expired; delete",
 		"inactive":       "inactive; archive if unneeded",
 		"duplicate-name": "name is not unique",
+		"excess-admin":   "more Admin keys than needed",
 	}
 	count := map[string]int{}
 	var order []string

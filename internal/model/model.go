@@ -25,6 +25,7 @@ const (
 	StatusDisabled = "disabled"
 	StatusArchived = "archived"
 	StatusExpired  = "expired"
+	StatusDeleted  = "deleted" // still listed, permanently unusable
 )
 
 // Sources of LastUsedAt.

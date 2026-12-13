@@ -14,6 +14,7 @@ import (
 const (
 	OpenRouterKeyVar = "OPENROUTER_MANAGEMENT_KEY"
 	AnthropicKeyVar  = "ANTHROPIC_ADMIN_KEY"
+	OpenAIKeyVar     = "OPENAI_ADMIN_KEY"
 )
 
 // StateDir resolves the directory for local audit history.
@@ -53,6 +54,15 @@ func Anthropic() Target {
 		Name:        "anthropic",
 		Provider:    "anthropic",
 		Credentials: map[string]string{"admin": "env://" + AnthropicKeyVar},
+	}
+}
+
+// OpenAI returns the implicit OpenAI target.
+func OpenAI() Target {
+	return Target{
+		Name:        "openai",
+		Provider:    "openai",
+		Credentials: map[string]string{"admin": "env://" + OpenAIKeyVar},
 	}
 }
 

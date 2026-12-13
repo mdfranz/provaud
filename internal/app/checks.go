@@ -32,19 +32,22 @@ const day = 24 * time.Hour
 // checker returns the findings for one key.
 type checker func(model.Key, model.Thresholds, time.Time) []model.Finding
 
-// audit runs the checks and orders keys worst first. Archived keys are gone for
-// good, so they do not count towards duplicate names.
+// audit runs the checks and orders keys worst first. Archived and deleted keys
+// are gone for good, so they do not count towards duplicate names.
 func audit(keys []model.Key, check checker, th model.Thresholds, now time.Time) []model.AuditedKey {
+	gone := func(k model.Key) bool {
+		return k.Status == model.StatusArchived || k.Status == model.StatusDeleted
+	}
 	names := map[string]int{}
 	for _, k := range keys {
-		if k.Status != model.StatusArchived {
+		if !gone(k) {
 			names[k.Name]++
 		}
 	}
 	out := make([]model.AuditedKey, 0, len(keys))
 	for _, k := range keys {
 		f := check(k, th, now)
-		if n := names[k.Name]; n > 1 && k.Status != model.StatusArchived {
+		if n := names[k.Name]; n > 1 && !gone(k) {
 			f = append(f, model.Finding{Check: CheckDuplicateName, Severity: model.Low, Detail: fmt.Sprintf("%d keys share this name", n)})
 		}
 		slices.SortStableFunc(f, func(a, b model.Finding) int { return b.Severity.Rank() - a.Severity.Rank() })

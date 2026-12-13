@@ -1,6 +1,6 @@
 # provaud
 
-A read-only audit of LLM provider API keys. It flags risky keys and reports what changed since the last run. OpenRouter and Anthropic are supported.
+A read-only audit of LLM provider API keys. It flags risky keys and reports what changed since the last run. OpenRouter, Anthropic and OpenAI are supported.
 
 ## Quick start
 
@@ -16,6 +16,13 @@ For Anthropic, set a Console [Admin API key](https://platform.claude.com/docs/en
 ```bash
 export ANTHROPIC_ADMIN_KEY=...
 go run ./cmd/provaud audit anthropic
+```
+
+For OpenAI, set an [Admin API key](https://platform.openai.com/settings/organization/admin-keys) (`sk-admin-...`). Only organization owners can create one. Give it read-only permissions and a short expiry; `provaud` only sends `GET` requests but cannot check what the key may do.
+
+```bash
+export OPENAI_ADMIN_KEY=...
+go run ./cmd/provaud audit openai
 ```
 
 ## Flags
@@ -40,8 +47,9 @@ Every run and provider request is recorded in `provaud.db` in the state director
 | :--- | :--- |
 | OpenRouter | `stale`, `no-expiry`, `expiring`, `no-limit`, `old`, `byok-uncapped`, `duplicate-name`, `disabled`, `expired` |
 | Anthropic | `stale`, `no-expiry`, `expiring`, `old`, `duplicate-name`, `inactive`, `expired` |
+| OpenAI | `stale`, `no-expiry`, `expiring`, `old`, `duplicate-name`, `inactive`, `expired`, `excess-admin` (more than two active Admin keys) |
 
-The Anthropic report also has posture findings about the account and the audit key.
+The Anthropic and OpenAI reports also have posture findings about the audit key, and Anthropic's about the account.
 
 ## What it cannot see
 
@@ -50,6 +58,7 @@ The Anthropic report also has posture findings about the account and the audit k
 - A workspace-scoped OpenRouter key covers only its own workspace; the report says `PARTIAL COVERAGE`. Use an organization-scoped key to cover every workspace.
 - Personal and organization accounts need separate runs. Give each its own `--state-dir`.
 - OpenRouter does not list management keys and has no audit log.
+- OpenAI audit logs, spend limits, members and service accounts are not read yet. Keys whose owner or redacted value OpenAI no longer retains are not listed.
 - Keys created and deleted between two runs are missed.
 
 Reports contain key names, IDs and masked hints. Do not paste them into issues or pull requests.

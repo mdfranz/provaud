@@ -15,6 +15,7 @@ import (
 	"github.com/mdfranz/provaud/internal/logging"
 	"github.com/mdfranz/provaud/internal/model"
 	"github.com/mdfranz/provaud/internal/provider/anthropic"
+	"github.com/mdfranz/provaud/internal/provider/openai"
 	"github.com/mdfranz/provaud/internal/provider/openrouter"
 	"github.com/mdfranz/provaud/internal/store"
 )
@@ -25,6 +26,7 @@ type Options struct {
 	Log        *slog.Logger
 	OpenRouter openrouter.Options
 	Anthropic  anthropic.Options
+	OpenAI     openai.Options
 	Now        func() time.Time
 	StateDir   string
 	RunID      string
