@@ -24,6 +24,7 @@ go run ./cmd/provaud audit anthropic
 | :--- | :--- | :--- |
 | `--stale-days N` | 30 | Flag keys idle for more than N days (OpenRouter only) |
 | `--max-age-days N` | 90 | Flag keys created more than N days ago |
+| `--expiry-days N` | 14 | Flag keys expiring within N days |
 | `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots are saved |
 | `--json` | off | Print the full report as JSON |
 
@@ -35,8 +36,8 @@ Exit codes: `0` the audit ran (with or without findings), `1` it failed, `2` bad
 
 | Provider | Key findings |
 | :--- | :--- |
-| OpenRouter | `stale`, `no-expiry`, `no-limit`, `old`, `byok-uncapped`, `duplicate-name`, `disabled`, `expired` |
-| Anthropic | `no-expiry`, `old`, `duplicate-name`, `inactive`, `expired` |
+| OpenRouter | `stale`, `no-expiry`, `expiring`, `no-limit`, `old`, `byok-uncapped`, `duplicate-name`, `disabled`, `expired` |
+| Anthropic | `no-expiry`, `expiring`, `old`, `duplicate-name`, `inactive`, `expired` |
 
 The Anthropic report also has posture findings about the account and the audit key.
 

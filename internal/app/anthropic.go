@@ -169,6 +169,9 @@ func checkAnthropic(k model.Key, th model.Thresholds, now time.Time) []model.Fin
 	if k.ExpiresAt == nil {
 		add(CheckNoExpiry, model.Medium, "never expires")
 	}
+	if detail, soon := expiringSoon(k, th, now); soon {
+		add(CheckExpiring, model.Medium, detail)
+	}
 	if detail, old := tooOld(k, th, now); old {
 		add(CheckOld, model.Medium, detail)
 	}

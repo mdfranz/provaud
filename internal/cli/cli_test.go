@@ -141,7 +141,7 @@ func reportServer(t *testing.T) *testrouter.Server {
 func TestTextReport(t *testing.T) {
 	r := run(t, reportServer(t), testrouter.Key)
 	lines := strings.Split(r.out, "\n")
-	if r.code != 0 || !strings.Contains(r.out, "2 keys, 1 flagged (stale >30d, old >90d)") {
+	if r.code != 0 || !strings.Contains(r.out, "2 keys, 1 flagged (stale >30d, old >90d, expiring <=14d)") {
 		t.Fatalf("%+v", r)
 	}
 	// Worst first: the flagged key precedes the healthy one.
@@ -161,7 +161,7 @@ func TestJSONReportAndThresholds(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
 		t.Fatalf("%v: %+v", err, r)
 	}
-	if got.Thresholds != (model.Thresholds{StaleDays: 0, MaxAgeDays: 5}) || len(got.Keys) != 2 || len(got.Coverage.Gaps) != 2 {
+	if got.Thresholds != (model.Thresholds{StaleDays: 0, MaxAgeDays: 5, ExpiryDays: 14}) || len(got.Keys) != 2 || len(got.Coverage.Gaps) != 2 {
 		t.Fatalf("report: %+v", got)
 	}
 	good := got.Keys[1]
@@ -189,6 +189,16 @@ func TestKeyOlderThanUseTracking(t *testing.T) {
 	r = run(t, s, testrouter.Key, "--stale-days=58", "--json")
 	if !strings.Contains(r.out, `"no use recorded since 2026"`) || !strings.Contains(r.out, `"last_used_source": "unavailable"`) {
 		t.Errorf("not flagged:\n%s", r.out)
+	}
+}
+
+// The healthy fixture key expires 92 days after the test clock.
+func TestExpiryFlag(t *testing.T) {
+	if r := run(t, reportServer(t), testrouter.Key, "--expiry-days=92"); !strings.Contains(r.out, "expires soon") {
+		t.Errorf("not flagged:\n%s", r.out)
+	}
+	if r := run(t, reportServer(t), testrouter.Key, "--expiry-days=91"); strings.Contains(r.out, "expires soon") {
+		t.Errorf("flagged:\n%s", r.out)
 	}
 }
 

@@ -76,6 +76,7 @@ func TestAnthropicAudit(t *testing.T) {
 		exampleKey("key_EXAMPLE_OFF", "example-dup", "inactive", map[string]any{"created_by": nil}),
 		exampleKey("key_EXAMPLE_GONE", "example-ok", "archived", map[string]any{"expires_at": nil}),
 		exampleKey("key_EXAMPLE_PAST", "example-past", "active", map[string]any{"expires_at": "2026-11-30T00:00:00Z"}),
+		exampleKey("key_EXAMPLE_SOON", "example-soon", "active", map[string]any{"expires_at": "2026-12-08T00:00:00Z"}),
 	}
 	stateHome := t.TempDir()
 	r := runAnthropic(t, s, stateHome, "--json")
@@ -92,6 +93,7 @@ func TestAnthropicAudit(t *testing.T) {
 		"key_EXAMPLE_OFF":  {"inactive", "duplicate-name"},
 		"key_EXAMPLE_GONE": {},
 		"key_EXAMPLE_PAST": {"expired"},
+		"key_EXAMPLE_SOON": {"expiring"},
 	}
 	for id, got := range checksByName(report) {
 		if !slices.Equal(got, want[id]) {
@@ -149,13 +151,23 @@ func TestAnthropicDiffAndOrganization(t *testing.T) {
 		t.Fatalf("comparison: %+v", diff)
 	}
 
-	before := snapshotFiles(t, filepath.Join(stateHome, "provaud"))
+	history := func() []string {
+		files, err := filepath.Glob(filepath.Join(stateHome, "provaud", "snapshots", "anthropic", "anthropic", "*.snapshot.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	before := history()
+	if len(before) != 2 {
+		t.Fatalf("expected two saved snapshots, got %d", len(before))
+	}
 	s.OrgID = "org_OTHER"
 	other := runAnthropic(t, s, stateHome)
 	if other.code != 1 || !strings.Contains(other.errOut, "different organization") || other.out != "" {
 		t.Errorf("other organization: %d %q", other.code, other.errOut)
 	}
-	if after := snapshotFiles(t, filepath.Join(stateHome, "provaud")); len(after) != len(before) {
+	if after := history(); !slices.Equal(after, before) {
 		t.Errorf("snapshots went from %d to %d", len(before), len(after))
 	}
 }

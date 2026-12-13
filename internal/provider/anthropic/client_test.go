@@ -57,6 +57,18 @@ func TestAPIKeysPaginates(t *testing.T) {
 	}
 }
 
+func TestAPIKeysRequiresHasMore(t *testing.T) {
+	for _, broken := range []string{"omit", "null"} {
+		s := testanthropic.New(t)
+		s.Keys = []map[string]any{{"id": "key_EXAMPLE_1"}, {"id": "key_EXAMPLE_2"}}
+		s.PageSize, s.HasMore = 1, broken
+		keys, err := client(t, s.URL).APIKeys(context.Background())
+		if err == nil {
+			t.Errorf("%s has_more: accepted a partial list of %d keys", broken, len(keys))
+		}
+	}
+}
+
 func TestAPIKeysRejectsRepeats(t *testing.T) {
 	s := testanthropic.New(t)
 	s.Keys = []map[string]any{{"id": "key_EXAMPLE"}, {"id": "key_EXAMPLE"}}

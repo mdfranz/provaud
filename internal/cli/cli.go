@@ -23,6 +23,7 @@ Audits provider API keys. Read-only.
 
   --stale-days N     flag keys idle for more than N days (openrouter only; default 30)
   --max-age-days N   flag keys created more than N days ago (default 90)
+  --expiry-days N    flag keys expiring within N days (default 14)
   --state-dir DIR    store snapshots under DIR (default: XDG state directory)
   --json             print the full report as JSON
 `
@@ -47,6 +48,7 @@ func parse(args []string) (options, error) {
 	fs.SetOutput(io.Discard)
 	fs.IntVar(&o.thresholds.StaleDays, "stale-days", 30, "")
 	fs.IntVar(&o.thresholds.MaxAgeDays, "max-age-days", 90, "")
+	fs.IntVar(&o.thresholds.ExpiryDays, "expiry-days", 14, "")
 	fs.StringVar(&o.stateDir, "state-dir", "", "")
 	fs.BoolVar(&o.json, "json", false, "")
 	if err := fs.Parse(args[2:]); err != nil {
@@ -61,7 +63,7 @@ func parse(args []string) (options, error) {
 		return o, errors.New("--stale-days does not apply to anthropic: it does not report when a key was last used")
 	}
 	// The upper bound keeps the value within a time.Duration.
-	for _, n := range []int{o.thresholds.StaleDays, o.thresholds.MaxAgeDays} {
+	for _, n := range []int{o.thresholds.StaleDays, o.thresholds.MaxAgeDays, o.thresholds.ExpiryDays} {
 		if n < 0 || n > 36500 {
 			return o, errors.New("day thresholds must be between 0 and 36500")
 		}

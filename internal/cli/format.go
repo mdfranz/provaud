@@ -36,11 +36,11 @@ func writeText(w io.Writer, r model.Report) error {
 	}
 	anthropic := r.Provider == "anthropic"
 	if anthropic {
-		fmt.Fprintf(&b, "Anthropic key audit: %d keys, %d flagged (old >%dd)\n",
-			len(r.Keys), flagged, r.Thresholds.MaxAgeDays)
+		fmt.Fprintf(&b, "Anthropic key audit: %d keys, %d flagged (old >%dd, expiring <=%dd)\n",
+			len(r.Keys), flagged, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
 	} else {
-		fmt.Fprintf(&b, "OpenRouter key audit: %d keys, %d flagged (stale >%dd, old >%dd)\n",
-			len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays)
+		fmt.Fprintf(&b, "OpenRouter key audit: %d keys, %d flagged (stale >%dd, old >%dd, expiring <=%dd)\n",
+			len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
 	}
 	if r.Coverage.Partial {
 		fmt.Fprintf(&b, "PARTIAL COVERAGE: %s\n", r.Coverage.Reason)
@@ -190,6 +190,7 @@ func writeTally(b *bytes.Buffer, keys []model.AuditedKey) {
 	meaning := map[string]string{
 		"stale": "not used recently", "no-expiry": "never expires", "no-limit": "can spend without a cap",
 		"old": "due for rotation", "byok-uncapped": "BYOK usage is outside the limit",
+		"expiring": "expires soon; rotate if still used",
 		"disabled": "disabled; delete if unneeded", "expired": "expired; delete",
 		"inactive":       "inactive; archive if unneeded",
 		"duplicate-name": "name is not unique",

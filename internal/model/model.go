@@ -101,6 +101,7 @@ type AuditedKey struct {
 type Thresholds struct {
 	StaleDays  int `json:"stale_days"`
 	MaxAgeDays int `json:"max_age_days"`
+	ExpiryDays int `json:"expiry_days"`
 	// NoStale means the provider has no last-use data, so StaleDays was unused.
 	NoStale bool `json:"-"`
 }
@@ -111,7 +112,8 @@ func (t Thresholds) MarshalJSON() ([]byte, error) {
 	if t.NoStale {
 		return json.Marshal(struct {
 			MaxAgeDays int `json:"max_age_days"`
-		}{t.MaxAgeDays})
+			ExpiryDays int `json:"expiry_days"`
+		}{t.MaxAgeDays, t.ExpiryDays})
 	}
 	return json.Marshal(plain(t))
 }

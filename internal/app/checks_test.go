@@ -36,6 +36,9 @@ func TestCheck(t *testing.T) {
 		"used before cutoff": {func(k *model.Key) { k.LastUsedAt = nil; k.LastUsedSource = model.LastUsedUnavailable }, []string{"stale:medium"}},
 		"age at threshold":   {func(k *model.Key) { k.CreatedAt = ago(90) }, nil},
 		"age past":           {func(k *model.Key) { k.CreatedAt = ago(91) }, []string{"old:medium"}},
+		"expiry at window":   {func(k *model.Key) { k.ExpiresAt = ptr(ago(-14)) }, []string{"expiring:medium"}},
+		"expiry past window": {func(k *model.Key) { k.ExpiresAt = ptr(ago(-14).Add(time.Second)) }, nil},
+		"expiring and stale": {func(k *model.Key) { k.ExpiresAt = ptr(ago(-7)); k.LastUsedAt = ptr(ago(31)); k.CreatedAt = ago(40) }, []string{"stale:medium", "expiring:low"}},
 		"disabled":           {func(k *model.Key) { k.Status = model.StatusDisabled; k.SpendLimitUSD = nil }, []string{"disabled:low"}},
 		"expired":            {func(k *model.Key) { k.Status = model.StatusExpired; k.ExpiresAt = nil }, []string{"expired:low"}},
 	} {
@@ -43,7 +46,7 @@ func TestCheck(t *testing.T) {
 			k := healthy
 			tc.change(&k)
 			var got []string
-			for _, f := range check(k, model.Thresholds{StaleDays: 30, MaxAgeDays: 90}, now) {
+			for _, f := range check(k, model.Thresholds{StaleDays: 30, MaxAgeDays: 90, ExpiryDays: 14}, now) {
 				got = append(got, f.Check+":"+string(f.Severity))
 			}
 			if !slices.Equal(got, tc.want) {
@@ -56,8 +59,9 @@ func TestCheck(t *testing.T) {
 func TestAuditOrderAndDuplicates(t *testing.T) {
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	limit := 1.0
+	later := now.Add(30 * day)
 	k := func(name string, limit *float64) model.Key {
-		return model.Key{Name: name, Status: model.StatusActive, CreatedAt: now, ExpiresAt: &now, SpendLimitUSD: limit}
+		return model.Key{Name: name, Status: model.StatusActive, CreatedAt: now, ExpiresAt: &later, SpendLimitUSD: limit}
 	}
 	got := audit([]model.Key{k("b", &limit), k("z", nil), k("a", &limit), k("a", &limit)}, check, model.Thresholds{StaleDays: 30, MaxAgeDays: 90}, now)
 	var names []string

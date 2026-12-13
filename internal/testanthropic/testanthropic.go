@@ -20,6 +20,8 @@ type Server struct {
 	// Keys are listed in order, PageSize at a time; each needs an "id".
 	Keys     []map[string]any
 	PageSize int
+	// HasMore breaks has_more on every page: "omit" drops it, "null" nulls it.
+	HasMore string
 	// Fail maps a path to the statuses answered, in order, before succeeding.
 	Fail map[string][]int
 
@@ -85,7 +87,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(page) > 0 {
 			last = page[len(page)-1]["id"]
 		}
-		reply(w, map[string]any{"data": page, "has_more": end < len(s.Keys), "last_id": last})
+		body := map[string]any{"data": page, "has_more": end < len(s.Keys), "last_id": last}
+		switch s.HasMore {
+		case "":
+		case "omit":
+			delete(body, "has_more")
+		case "null":
+			body["has_more"] = nil
+		}
+		reply(w, body)
 	default:
 		fail(w, http.StatusNotFound)
 	}

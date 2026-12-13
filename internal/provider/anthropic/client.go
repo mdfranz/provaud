@@ -82,7 +82,7 @@ func (c *Client) APIKeys(ctx context.Context) ([]Key, error) {
 	for range maxPages {
 		var page struct {
 			Data    *[]Key `json:"data"`
-			HasMore bool   `json:"has_more"`
+			HasMore *bool  `json:"has_more"`
 			LastID  string `json:"last_id"`
 		}
 		if err := c.http.Get(ctx, "/v1/organizations/api_keys", q, &page); err != nil {
@@ -91,6 +91,11 @@ func (c *Client) APIKeys(ctx context.Context) ([]Key, error) {
 		if page.Data == nil {
 			return nil, errors.New("anthropic: api_keys response has no data field")
 		}
+		// Reading an absent value as false would pass off a truncated list
+		// as the whole inventory.
+		if page.HasMore == nil {
+			return nil, errors.New("anthropic: api_keys response has no has_more field")
+		}
 		for _, k := range *page.Data {
 			if k.ID == "" || seen[k.ID] {
 				return nil, errors.New("anthropic: listed key has a missing or repeated identifier; run again")
@@ -98,7 +103,7 @@ func (c *Client) APIKeys(ctx context.Context) ([]Key, error) {
 			seen[k.ID] = true
 			all = append(all, k)
 		}
-		if !page.HasMore {
+		if !*page.HasMore {
 			for i := range all {
 				cleanKey(&all[i])
 			}
