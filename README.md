@@ -17,6 +17,7 @@ go run ./cmd/provaud audit openrouter
 | :--- | :--- | :--- |
 | `--stale-days N` | 30 | Flag keys idle for more than N days |
 | `--max-age-days N` | 90 | Flag keys created more than N days ago |
+| `--expiry-days N` | 14 | Flag keys expiring within N days |
 | `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots are saved |
 | `--json` | off | Print the full report as JSON |
 
@@ -26,7 +27,7 @@ Exit codes: `0` the audit ran (with or without findings), `1` it failed, `2` bad
 
 ## Findings
 
-`stale`, `no-expiry`, `no-limit`, `old`, `byok-uncapped`, `duplicate-name`, `disabled` and `expired`.
+`stale`, `no-expiry`, `expiring`, `no-limit`, `old`, `byok-uncapped`, `duplicate-name`, `disabled` and `expired`.
 
 ## What it cannot see
 

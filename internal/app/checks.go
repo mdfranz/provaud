@@ -18,6 +18,7 @@ const (
 	CheckOld           = "old"
 	CheckDisabled      = "disabled"
 	CheckExpired       = "expired"
+	CheckExpiring      = "expiring"
 	CheckDuplicateName = "duplicate-name"
 )
 
@@ -87,6 +88,17 @@ func check(k model.Key, th model.Thresholds, now time.Time) []model.Finding {
 	}
 	if k.ExpiresAt == nil {
 		add(CheckNoExpiry, model.Medium, "never expires")
+	}
+	if k.ExpiresAt != nil {
+		if left := k.ExpiresAt.Sub(now); left <= time.Duration(th.ExpiryDays)*day {
+			// A stale key can simply lapse; one in use needs a replacement.
+			sev := model.Medium
+			if stale {
+				sev = model.Low
+			}
+			// Round up, so a key with hours left does not read as 0 days.
+			add(CheckExpiring, sev, fmt.Sprintf("expires within %d days", int((left+day-1)/day)))
+		}
 	}
 	switch {
 	case k.SpendLimitUSD == nil:

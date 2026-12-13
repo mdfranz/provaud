@@ -423,8 +423,8 @@ One command, `provaud audit openrouter`, lists every API key in every workspace,
 
 * Collection: `GET /api/v1/workspaces`, then `GET /api/v1/keys` per workspace with `include_disabled` and `include_expired`.
 * Key scope: a workspace-scoped management key gets `403` on `/api/v1/workspaces` and `/api/v1/credits` but can call `/api/v1/keys` (`live`). In that case collect the key's own workspace and report partial coverage in the output and the snapshot. Never compare a partial-scope snapshot with an organization-wide one. Full coverage needs an organization-scoped key.
-* Checks: no expiry; no spend limit; BYOK usage not counted against the limit; stale; older than the rotation age; expired or disabled (cleanup); duplicate key names.
-* Thresholds are command-line flags: `--stale-days` (default 30) and `--max-age-days` (default 90).
+* Checks: no expiry; expiring soon; no spend limit; BYOK usage not counted against the limit; stale; older than the rotation age; expired or disabled (cleanup); duplicate key names.
+* Thresholds are command-line flags: `--stale-days` (default 30), `--max-age-days` (default 90) and `--expiry-days` (default 14).
 * Snapshots: save each successful run and report new, vanished, and changed keys. A partial collection is never saved or diffed. `--state-dir` overrides the default under `$XDG_STATE_HOME/provaud/`.
 * Output: terminal table, or `--json`. Both state the blind spots (management keys are not listed; there is no audit log).
 * Standard library only, redacted secrets, local JSONL log (§6.2), tests against a fake server.
