@@ -44,6 +44,7 @@ Always work on a branch in its own worktree, never in the primary checkout. Othe
 - Keep the primary checkout on `main`; never switch its branch or stash in it.
 - Create the worktree next to the repo, from an up-to-date `main`:
   `git worktree add ../provaud-issue-<n> -b issue-<n>-<slug> main`
+- Push a branch with `scripts/ssh-push.sh [repo-path] [branch]` if `SSH_AUTH_SOCK` is not set in your shell; it reuses an existing `ssh-agent` socket with loaded keys or starts a temporary agent.
 - Remove it after the PR merges: `git worktree remove ../provaud-issue-<n>`
 - The one exception is planning-only doc changes, which are committed to `main` in the primary checkout.
 
