@@ -31,7 +31,8 @@ func TestKeysPaginates(t *testing.T) {
 		t.Fatalf("got %d keys, %v", len(keys), err)
 	}
 	reqs := s.Requests()
-	if len(reqs) != 4 { // three pages and the empty one that ends the list
+	// Four overlapping pages, the overlap alone, then the empty confirmation.
+	if len(reqs) != 6 || !strings.Contains(reqs[1], "offset=1") {
 		t.Fatalf("requests: %v", reqs)
 	}
 	for _, want := range []string{"include_disabled=true", "include_expired=true", "workspace_id=ws-a"} {
@@ -46,10 +47,10 @@ func TestKeysPaginates(t *testing.T) {
 
 func TestWorkspacesPaginates(t *testing.T) {
 	s := testrouter.New(t)
-	s.PageSize = 1
-	s.Workspaces = []string{"ws-a", "ws-b"}
+	s.PageSize = 2
+	s.Workspaces = []string{"ws-a", "ws-b", "ws-c"}
 	ws, err := client(s.URL, nil).Workspaces(context.Background())
-	if err != nil || len(ws) != 2 {
+	if err != nil || len(ws) != 3 {
 		t.Fatalf("got %v, %v", ws, err)
 	}
 }
@@ -64,6 +65,34 @@ func TestWorkspaceCountChange(t *testing.T) {
 	ws, err := client(s.URL, nil).Workspaces(context.Background())
 	if ws != nil || err == nil || !strings.Contains(err.Error(), "count changed") {
 		t.Fatalf("got %v, %v", ws, err)
+	}
+}
+
+// Keys have no total, so a change between pages shows only in the overlap.
+func TestKeysChangedDuringListing(t *testing.T) {
+	for name, after := range map[string][]string{
+		"deleted before the offset": {"k2", "k3", "k4", "k5"},
+		"deleted the overlap item":  {"k1", "k3", "k4", "k5"},
+		"inserted at the front":     {"k0", "k1", "k2", "k3", "k4", "k5"},
+		"shrunk below the offset":   {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testrouter.New(t)
+			s.PageSize = 2
+			s.Keys[""] = []string{"k1", "k2", "k3", "k4", "k5"}
+			calls := 0
+			hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls++; calls == 2 {
+					s.Keys[""] = after // no request is in flight on s
+				}
+				s.ServeHTTP(w, r)
+			}))
+			defer hs.Close()
+			keys, err := client(hs.URL, nil).Keys(context.Background(), "")
+			if keys != nil || !errors.Is(err, errShifted) {
+				t.Fatalf("got %v, %v", keys, err)
+			}
+		})
 	}
 }
 
@@ -118,8 +147,8 @@ func TestErrors(t *testing.T) {
 
 func TestPartialFailureReturnsNothing(t *testing.T) {
 	s := testrouter.New(t)
-	s.PageSize = 1
-	s.Keys[""] = []string{"k1", "k2"}
+	s.PageSize = 2
+	s.Keys[""] = []string{"k1", "k2", "k3"}
 	// The first page succeeds, then the second fails.
 	calls := 0
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -138,12 +167,12 @@ func TestPartialFailureReturnsNothing(t *testing.T) {
 }
 
 func TestIgnoredOffsetAndShortTotal(t *testing.T) {
-	body := `{"data":[{"hash":"h1","id":"ws-a"}],"total_count":5}`
+	body := `{"data":[{"hash":"h1","id":"ws-a"},{"hash":"h2","id":"ws-b"}],"total_count":5}`
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer hs.Close()
-	if _, err := client(hs.URL, nil).Keys(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "not advancing") {
+	if _, err := client(hs.URL, nil).Keys(context.Background(), ""); err == nil || !errors.Is(err, errShifted) {
 		t.Errorf("ignored offset: %v", err)
 	}
 	s := testrouter.New(t)

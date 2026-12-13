@@ -20,6 +20,9 @@ import (
 // DefaultBaseURL is the production API.
 const DefaultBaseURL = "https://openrouter.ai/api/v1"
 
+// errShifted means offset pagination could not be trusted.
+var errShifted = errors.New("openrouter: list changed or did not page consistently during listing; run again")
+
 const (
 	maxAttempts  = 4
 	maxBodyBytes = 16 << 20
@@ -146,38 +149,56 @@ func (c *Client) Keys(ctx context.Context, workspaceID string) ([]Key, error) {
 	return all, nil
 }
 
-// paginate reads by offset until an empty page. It does not stop at a short
-// page, so a smaller server page size cannot silently truncate the result.
-// Items repeated across pages (the list shifted) are dropped; a page with
-// nothing new means offset is being ignored.
+// paginate reads by offset. Each request after the first starts one item early:
+// if that item is not the last one already read, the list shifted and an item
+// may have been skipped, so the run fails. It ends on a page with nothing past
+// that overlap, confirmed by an empty page, never merely on a short page.
 func paginate[T any](fetch func(offset int) ([]T, error), id func(T) string) ([]T, error) {
 	var all []T
 	seen := map[string]bool{}
-	offset := 0
+	add := func(items []T) error {
+		for _, item := range items {
+			k := id(item)
+			if k == "" {
+				return errors.New("openrouter: listed item has no identifier")
+			}
+			if seen[k] {
+				return errShifted
+			}
+			seen[k] = true
+			all = append(all, item)
+		}
+		return nil
+	}
+	first, err := fetch(0)
+	if err != nil || len(first) == 0 {
+		return nil, err
+	}
+	if err := add(first); err != nil {
+		return nil, err
+	}
 	for range maxPages {
-		page, err := fetch(offset)
+		page, err := fetch(len(all) - 1)
 		if err != nil {
 			return nil, err
 		}
-		if len(page) == 0 {
+		if len(page) == 0 || id(page[0]) != id(all[len(all)-1]) {
+			return nil, errShifted
+		}
+		if len(page) == 1 {
+			rest, err := fetch(len(all))
+			if err != nil {
+				return nil, err
+			}
+			if len(rest) != 0 {
+				// The list grew, or pages are too small to overlap.
+				return nil, errShifted
+			}
 			return all, nil
 		}
-		added := 0
-		for _, item := range page {
-			k := id(item)
-			if k == "" {
-				return nil, errors.New("openrouter: listed item has no identifier")
-			}
-			if !seen[k] {
-				seen[k] = true
-				all = append(all, item)
-				added++
-			}
+		if err := add(page[1:]); err != nil {
+			return nil, err
 		}
-		if added == 0 {
-			return nil, errors.New("openrouter: pagination is not advancing")
-		}
-		offset += len(page)
 	}
 	return nil, errors.New("openrouter: too many pages")
 }
