@@ -1,6 +1,6 @@
 # LLM Provider Audit & Management API Reference
 
-A technical reference for querying control-plane, key inventory, usage, and audit endpoints across **OpenAI**, **Anthropic**, and **OpenRouter** using least-privilege, read-only administrative credentials.
+A technical reference for querying control-plane, key inventory, usage, and audit endpoints across **OpenAI**, **Anthropic**, and **OpenRouter** using least-privilege, read-only administrative credentials. **Doubleword** is covered separately in section 5, limited to key security (it has no read-only credential).
 
 > **Validation status (reviewed 2026-12-12 against provider docs).** Anthropic claims were checked directly against platform.claude.com docs. OpenAI and OpenRouter claims were checked via fetched doc pages, some of them truncated or summarized. Items marked **(unverified)** could not be confirmed and should be tested against a live account before being relied on.
 
@@ -181,3 +181,67 @@ All three support daily time-series aggregation, but request limits and units di
    * OpenRouter: no audit log endpoint was found; rely on key metadata and exports.
 6. **Over-Privileged Admin Keys:** Multiple active `sk-admin-...` keys in OpenAI, Anthropic Console Admin keys (they are not scopable), or org-scoped OpenRouter management keys where workspace-scoped keys would suffice. Also flag Compliance Access Keys holding `read:compliance_user_data` or `delete:compliance_user_data`.
 7. **Incomplete OpenRouter Inventory:** an audit that calls `/keys` once without `workspace_id` sees only the default workspace; verify the tool enumerates all workspaces.
+
+---
+
+## 5. Doubleword: API Key Security Audit
+
+Scope: stale keys, key creation date and last use. Costs are deliberately left out. Sections 1–4 do not cover Doubleword.
+
+**Evidence levels:** **(live)** = observed against the hosted service on 2026-12-13 UTC with a personal `StandardUser` account; **(source)** = read in the `dw` CLI or `dwctl` 8.94.2 backend code, not tested; the hosted service may differ.
+
+### Credentials
+
+| Credential | How obtained | Lists keys? |
+| :--- | :--- | :--- |
+| **Platform key** | Console → *API Keys* → *Create API Key*, Key type *Platform* | **Yes** (live) |
+| **Inference key** | Same, Key type *Inference* (API reports `purpose: realtime`) (live) | Not tested; docs say it cannot access the management API |
+| **`dw login` OAuth token** | Browser login | **No**: 403, its scopes are only `inference`, `batches`, `files`, `models:read`, `profile` (live) |
+
+* **No read-only option is documented.** A Platform key acts within its creator's permissions; a `StandardUser` can create and delete its own keys (source). No expiry was found, so delete audit keys when finished.
+* `DW_API_KEY` is the variable the `dw` CLI reads (source). Keep Platform keys in a different variable so they don't override CLI login.
+
+### Key inventory
+
+```bash
+curl -sS -H "Authorization: Bearer $DOUBLEWORD_PLATFORM_KEY" \
+  "https://app.doubleword.ai/admin/api/v1/users/current/api-keys?skip=0&limit=100"
+```
+
+(`DOUBLEWORD_PLATFORM_KEY` is a placeholder name.) The response has `data[]`, `total_count`, `skip` and `limit`; the key secret is not returned (live).
+
+| Field | Meaning |
+| :--- | :--- |
+| `id`, `name`, `description` | Identity |
+| `purpose` | `platform`, `realtime` (inference) (live); `batch`, `playground` are internal (source) |
+| `created_at` | When the key was generated |
+| `last_used` | Last use; `null` if none recorded |
+| `created_by`, `user_id` | Creator and owner |
+| `model_access` | Models the key can reach (entry format not examined) |
+| `secret_revealed_at` | Present in the hosted response; meaning unconfirmed |
+
+The hosted response has no `expires_at` or `status` field (live).
+
+### `last_used` behaviour (live)
+
+* Both inference calls (`POST https://api.doubleword.ai/v1/chat/completions`) and admin API calls update it.
+* It records the time of use but appears with a delay: an inference call was not visible after 4 seconds and was visible within 2 minutes. Do not read a `null` on a just-used key as unused.
+* Whether free calls such as listing models count for inference keys is untested.
+
+### Checks
+
+1. **Stale keys:** `last_used` older than N days, or `last_used == null` and `created_at` older than N days.
+2. **Old keys:** `created_at` older than the rotation policy. There is no expiry to rely on.
+3. **Excess Platform keys:** flag any `purpose == platform` key not in active use.
+4. **Orphaned keys (organizations):** compare `created_by` / `user_id` with the member list (untested).
+
+### Gaps and limits
+
+* **Not a complete inventory:** internal keys, including those `dw login` creates, are hidden, and deleted keys are excluded (source).
+* **Organization-wide visibility is doubtful:** without platform-wide read access, the list is filtered to keys you created, even within an organization (source). `PlatformManager` is an operator role, not one you can self-assign.
+* **No audit log or event feed** was found. The only key webhook event found is `api_key.created` (source).
+
+### Related endpoint
+
+`GET /admin/api/v1/models` works with a Platform key (live).
+
