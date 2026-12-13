@@ -33,9 +33,19 @@ While working:
 - Prefix every issue/PR comment with your `Agent ID` line, so agents can be told apart.
 - Comment on the issue when you are blocked, when scope changes, or when you find a plan
   contradiction. Ask there instead of guessing; don't silently redesign.
-- One issue = one branch `issue-<n>-<slug>` (a git worktree is fine) = one PR whose body says
-  `Closes #<n>`. Never commit directly to `main`.
+- One issue = one branch `issue-<n>-<slug>` = one worktree = one PR whose body says
+  `Closes #<n>`. Never commit issue work directly to `main`.
 - Unassign yourself and comment if you stop before finishing.
+
+## Worktrees
+
+Always work on a branch in its own worktree, never in the primary checkout. Other agents may be using the same machine.
+
+- Keep the primary checkout on `main`; never switch its branch or stash in it.
+- Create the worktree next to the repo, from an up-to-date `main`:
+  `git worktree add ../provaud-issue-<n> -b issue-<n>-<slug> main`
+- Remove it after the PR merges: `git worktree remove ../provaud-issue-<n>`
+- The one exception is planning-only doc changes, which are committed to `main` in the primary checkout.
 
 ## Environment
 
