@@ -1,4 +1,5 @@
-// Package app orchestrates collection. It returns data and never prints.
+// Package app orchestrates collection, normalization and checks. It returns
+// data and never prints.
 package app
 
 import (
@@ -7,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/mdfranz/provaud/internal/config"
 	"github.com/mdfranz/provaud/internal/logging"
@@ -19,22 +21,21 @@ type Options struct {
 	Getenv     func(string) string
 	Log        *slog.Logger
 	OpenRouter openrouter.Options
+	Now        func() time.Time
 }
 
-// Inventory is everything collected from one OpenRouter target.
-type Inventory struct {
-	Target     string                 `json:"target"`
-	Coverage   model.Coverage         `json:"coverage"`
-	Workspaces []openrouter.Workspace `json:"workspaces"`
-	Keys       []openrouter.Key       `json:"keys"`
+// openRouterGaps are things its API can never show.
+var openRouterGaps = []string{
+	"management keys are not listed: review them in the OpenRouter console",
+	"OpenRouter has no audit log: who created, changed or deleted a key is unknown",
 }
 
-// CollectOpenRouter lists workspaces and their keys. It returns either a
-// complete inventory for the coverage it reports, or an error.
-func CollectOpenRouter(ctx context.Context, t config.Target, o Options) (Inventory, error) {
+// AuditOpenRouter lists workspaces and their keys and checks them. The report
+// is complete for the coverage it states, or there is an error.
+func AuditOpenRouter(ctx context.Context, t config.Target, th model.Thresholds, o Options) (model.Report, error) {
 	key, err := t.Credential("management", o.Getenv)
 	if err != nil {
-		return Inventory{}, err
+		return model.Report{}, err
 	}
 	log := o.Log
 	if log == nil {
@@ -44,33 +45,83 @@ func CollectOpenRouter(ctx context.Context, t config.Target, o Options) (Invento
 	ro.Transport = logging.Transport{Base: ro.Transport, Log: log.With("target", t.Name, "provider", t.Provider)}
 	c := openrouter.New(key, ro)
 
-	inv := Inventory{Target: t.Name, Workspaces: []openrouter.Workspace{}, Keys: []openrouter.Key{}}
+	coverage := model.Coverage{Gaps: openRouterGaps}
+	var all []openrouter.Key
 	ws, err := c.Workspaces(ctx)
 	var apiErr *openrouter.APIError
 	switch {
 	case errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden:
-		inv.Coverage = model.Coverage{
-			Partial: true,
-			Reason:  "cannot list workspaces; only this credential's own or default workspace is covered (" + apiErr.Message + ")",
-		}
+		coverage.Partial = true
+		coverage.Reason = "cannot list workspaces; only this credential's own or default workspace is covered (" + apiErr.Message + ")"
 		keys, err := c.Keys(ctx, "")
 		if err != nil {
-			return Inventory{}, err
+			return model.Report{}, err
 		}
-		inv.Keys = append(inv.Keys, keys...)
+		all = keys
 	case err != nil:
-		return Inventory{}, err
+		return model.Report{}, err
 	case len(ws) == 0:
-		return Inventory{}, errors.New("openrouter: no workspaces returned")
+		return model.Report{}, errors.New("openrouter: no workspaces returned")
 	default:
-		inv.Workspaces = ws
 		for _, w := range ws {
 			keys, err := c.Keys(ctx, w.ID)
 			if err != nil {
-				return Inventory{}, fmt.Errorf("workspace keys: %w", err)
+				return model.Report{}, fmt.Errorf("workspace keys: %w", err)
 			}
-			inv.Keys = append(inv.Keys, keys...)
+			all = append(all, keys...)
 		}
 	}
-	return inv, nil
+
+	now := time.Now
+	if o.Now != nil {
+		now = o.Now
+	}
+	at := now().UTC()
+	return model.Report{
+		Target: t.Name, Provider: t.Provider, GeneratedAt: at, Thresholds: th, Coverage: coverage,
+		Keys: audit(normalize(t, ws, all, at), th, at),
+	}, nil
+}
+
+func normalize(t config.Target, workspaces []openrouter.Workspace, keys []openrouter.Key, now time.Time) []model.Key {
+	names := map[string]string{}
+	for _, w := range workspaces {
+		names[w.ID] = w.Name
+	}
+	out := make([]model.Key, 0, len(keys))
+	for _, k := range keys {
+		n := model.Key{
+			Target: t.Name, Provider: t.Provider, ID: k.Hash, Name: k.Name, Hint: k.Label, Class: "inference",
+			ContainerID: k.WorkspaceID, ContainerName: names[k.WorkspaceID], Status: model.StatusActive,
+			CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, LastUsedSource: model.LastUsedDirect,
+			ExpiresAt: k.ExpiresAt, SpendLimitUSD: k.Limit, LimitHasBYOK: k.IncludeBYOKInLimit,
+			UsageUSD: k.Usage, BYOKUsageUSD: k.BYOKUsage,
+		}
+		if k.CreatorUserID != nil {
+			n.CreatedBy = *k.CreatorUserID
+		}
+		if k.LimitReset != nil {
+			n.LimitReset = *k.LimitReset
+		}
+		// Without a timestamp, a key with spend or one older than tracking may
+		// have been used before it began, free calls included.
+		if k.LastUsedAt == nil && (k.Usage > 0 || k.BYOKUsage > 0 || k.CreatedAt.Before(lastUsedSince)) {
+			n.LastUsedSource = model.LastUsedUnavailable
+		}
+		switch {
+		case k.ExpiresAt != nil && !k.ExpiresAt.After(now):
+			n.Status = model.StatusExpired
+		case k.Disabled:
+			n.Status = model.StatusDisabled
+		}
+		for _, tag := range k.Tags {
+			s := tag.Key
+			if tag.Value != nil {
+				s += "=" + *tag.Value
+			}
+			n.Tags = append(n.Tags, s)
+		}
+		out = append(out, n)
+	}
+	return out
 }

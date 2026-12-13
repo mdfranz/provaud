@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mdfranz/provaud/internal/app"
+	"github.com/mdfranz/provaud/internal/model"
 	"github.com/mdfranz/provaud/internal/provider/openrouter"
 	"github.com/mdfranz/provaud/internal/testrouter"
 )
@@ -19,15 +21,18 @@ type result struct {
 	out, errOut, log string
 }
 
-func run(t *testing.T, s *testrouter.Server, key string) result {
+func run(t *testing.T, s *testrouter.Server, key string, flags ...string) result {
 	t.Helper()
 	logPath := filepath.Join(t.TempDir(), "state", "provaud.log")
 	vars := map[string]string{"OPENROUTER_MANAGEMENT_KEY": key, "PROVAUD_LOG_PATH": logPath, "PROVAUD_LOG_LEVEL": "debug"}
 	var out, errOut bytes.Buffer
-	code := Run(context.Background(), []string{"audit", "openrouter"}, Env{
+	code := Run(context.Background(), append([]string{"audit", "openrouter"}, flags...), Env{
 		Getenv: func(k string) string { return vars[k] },
 		Stdout: &out, Stderr: &errOut,
-		App: app.Options{OpenRouter: openrouter.Options{BaseURL: s.URL}},
+		App: app.Options{
+			OpenRouter: openrouter.Options{BaseURL: s.URL},
+			Now:        func() time.Time { return time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC) },
+		},
 	})
 	info, err := os.Stat(logPath)
 	if err != nil {
@@ -60,7 +65,7 @@ func TestAllWorkspaces(t *testing.T) {
 	s.Keys["ws-a"] = []string{"k1", "k2"}
 	s.Keys["ws-b"] = []string{"k3"}
 	r := run(t, s, testrouter.Key)
-	if r.code != 0 || r.out != "target: openrouter\nworkspaces: 2\nkeys: 3\n" {
+	if r.code != 0 || !strings.Contains(r.out, "3 keys, 3 flagged") || !strings.Contains(r.out, "WORKSPACE") {
 		t.Fatalf("%+v", r)
 	}
 	for _, want := range []string{`"path":"/keys"`, `"status_code":200`, `"target":"openrouter"`, `"outcome":"ok"`} {
@@ -75,7 +80,7 @@ func TestWorkspaceScopedKey(t *testing.T) {
 	s.WorkspaceScoped = true
 	s.Keys[""] = []string{"k1"}
 	r := run(t, s, testrouter.Key)
-	if r.code != 0 || !strings.Contains(r.out, "keys: 1") || !strings.Contains(r.out, "PARTIAL COVERAGE") {
+	if r.code != 0 || !strings.Contains(r.out, "1 keys") || !strings.Contains(r.out, "PARTIAL COVERAGE") {
 		t.Fatalf("%+v", r)
 	}
 	for _, req := range s.Requests() {
@@ -114,9 +119,96 @@ func TestMissingKey(t *testing.T) {
 	}
 }
 
+func reportServer(t *testing.T) *testrouter.Server {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a"}
+	s.Keys["ws-a"] = []string{"good", "bad"}
+	s.Fields = map[string]map[string]any{"good": {
+		"created_at": "2026-02-20T00:00:00Z", "last_used_at": "2026-02-28T00:00:00Z",
+		"expires_at": "2026-06-01T00:00:00Z", "limit": 10.0, "limit_reset": "monthly", "usage": 1.5,
+	}}
+	return s
+}
+
+func TestTextReport(t *testing.T) {
+	r := run(t, reportServer(t), testrouter.Key)
+	lines := strings.Split(r.out, "\n")
+	if r.code != 0 || !strings.Contains(r.out, "2 keys, 1 flagged (stale >30d, old >90d)") {
+		t.Fatalf("%+v", r)
+	}
+	// Worst first: the flagged key precedes the healthy one.
+	if !strings.HasPrefix(lines[3], "HIGH  bad ") || !strings.HasPrefix(lines[4], "ok    good ") {
+		t.Errorf("rows:\n%s", r.out)
+	}
+	for _, want := range []string{"$10.00 monthly", "$1.50", "2026-06-01", "no-limit", "can spend without a cap", "management keys are not listed", "no audit log"} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("output lacks %q:\n%s", want, r.out)
+		}
+	}
+}
+
+func TestJSONReportAndThresholds(t *testing.T) {
+	r := run(t, reportServer(t), testrouter.Key, "--json", "--stale-days=0", "--max-age-days", "5")
+	var got model.Report
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	if got.Thresholds != (model.Thresholds{StaleDays: 0, MaxAgeDays: 5}) || len(got.Keys) != 2 || len(got.Coverage.Gaps) != 2 {
+		t.Fatalf("report: %+v", got)
+	}
+	good := got.Keys[1]
+	var checks []string
+	for _, f := range good.Findings {
+		checks = append(checks, f.Check)
+	}
+	if good.Name != "good" || good.ContainerName != "name of ws-a" || strings.Join(checks, " ") != "stale old" {
+		t.Errorf("good: %+v", good)
+	}
+}
+
+// A zero-spend key older than use tracking may have been used until the end of
+// 2025, so it is not stale until the threshold has passed since then.
+func TestKeyOlderThanUseTracking(t *testing.T) {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a"}
+	s.Keys["ws-a"] = []string{"early"}
+	s.Fields = map[string]map[string]any{"early": {"created_at": "2025-11-01T00:00:00Z"}}
+	// The test clock is 59 days after the start of 2026.
+	r := run(t, s, testrouter.Key, "--stale-days=60")
+	if strings.Contains(r.out, "stale  ") || strings.Contains(r.out, "stale,") || !strings.Contains(r.out, "none since 2026") {
+		t.Errorf("flagged too early:\n%s", r.out)
+	}
+	r = run(t, s, testrouter.Key, "--stale-days=58", "--json")
+	if !strings.Contains(r.out, `"no use recorded since 2026"`) || !strings.Contains(r.out, `"last_used_source": "unavailable"`) {
+		t.Errorf("not flagged:\n%s", r.out)
+	}
+}
+
+func TestNoKeys(t *testing.T) {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a"}
+	if r := run(t, s, testrouter.Key, "--json"); !strings.Contains(r.out, `"keys": []`) {
+		t.Errorf("%+v", r)
+	}
+	if r := run(t, s, testrouter.Key); !strings.Contains(r.out, "0 keys, 0 flagged") || strings.Contains(r.out, "RISK") {
+		t.Errorf("%+v", r)
+	}
+}
+
 func TestUsage(t *testing.T) {
-	var errOut bytes.Buffer
-	if code := Run(context.Background(), []string{"audit"}, Env{Stderr: &errOut}); code != 2 || errOut.Len() == 0 {
-		t.Fatalf("code %d, %q", code, errOut.String())
+	for _, args := range [][]string{
+		{}, {"audit"}, {"audit", "openai"}, {"audit", "openrouter", "extra"},
+		{"audit", "openrouter", "--stale-days=-1"}, {"audit", "openrouter", "--nope"},
+	} {
+		var out, errOut bytes.Buffer
+		if code := Run(context.Background(), args, Env{Stdout: &out, Stderr: &errOut}); code != 2 || errOut.Len() == 0 {
+			t.Errorf("%v: code %d, %q", args, code, errOut.String())
+		}
+	}
+	for _, args := range [][]string{{"--help"}, {"audit", "openrouter", "-h"}} {
+		var out bytes.Buffer
+		if code := Run(context.Background(), args, Env{Stdout: &out}); code != 0 || !strings.Contains(out.String(), "--stale-days") {
+			t.Errorf("%v: code %d, %q", args, code, out.String())
+		}
 	}
 }

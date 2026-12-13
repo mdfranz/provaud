@@ -5,6 +5,7 @@ package testrouter
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -30,6 +31,8 @@ type Server struct {
 	Workspaces []string
 	Keys       map[string][]string
 	PageSize   int
+	// Fields overrides the listed fields of the key with that name.
+	Fields map[string]map[string]any
 	// WorkspaceScoped makes /workspaces answer 403.
 	WorkspaceScoped bool
 	// Failures are consumed in order, per path, before normal responses.
@@ -93,11 +96,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if id == "" {
 				id = "ws-default"
 			}
-			data = append(data, map[string]any{
+			key := map[string]any{
 				"hash": fmt.Sprintf("hash-%s-%s", id, name), "name": name, "workspace_id": id,
 				"created_at": "2026-01-02T03:04:05.123456+00:00", "limit": nil, "expires_at": nil,
 				"tags": []map[string]any{{"key": "team", "value": nil}},
-			})
+			}
+			maps.Copy(key, s.Fields[name])
+			data = append(data, key)
 		}
 		reply(w, map[string]any{"data": orEmpty(data)})
 	default:
