@@ -1,0 +1,375 @@
+# provaud — Initial Planning Document (`PLAN.md`)
+
+`provaud` is a read-only-first Go tool for auditing LLM API providers (**OpenAI**, **Anthropic**, **OpenRouter**, and **Doubleword**) across key hygiene, access and privilege posture, unbounded spend exposure, anomalous usage/source attribution, and audit-trail blind spots.
+
+> **Scope of this document (Phase 1):**
+> This initial `PLAN.md` focuses strictly on:
+> 1. **Where provider audit documentation stands today** (and what is live-verified vs. docs-only/unverified).
+> 2. **What data we want to collect and why** (normalized data domains and audit questions).
+> 3. **What APIs are available** across all four providers, including quirks and gaps.
+> 4. **Go architecture guardrails** (drawing from [`mdfranz/bskyban`](https://github.com/mdfranz/bskyban)) so nothing blocks adding an MCP server later.
+> 5. **API key management** for `provaud`'s own credentials.
+> 6. **Pre-implementation verification backlog and open decisions.**
+>
+> **Explicitly deferred:** CLI subcommands/flags, interactive TUI views, remediation write flows, MCP tool schemas/transport, and external alerting/scheduling.
+
+---
+
+## 1. Where We Are: Documentation & Validation Status
+
+All provider API research is tracked in [research/llm_provider_audit_management_api_reference.md](research/llm_provider_audit_management_api_reference.md) (reviewed against provider docs on 2026-12-12, with initial live observations recorded on 2026-12-13 UTC).
+
+| Provider | Validation Status | What Is Verified (`live` / `source`) | What Remains Unverified / Untested | Known Structural Gaps |
+| :--- | :--- | :--- | :--- | :--- |
+| **OpenRouter** | Partially live-validated (2026-12-13) | Workspace enumeration (`GET /api/v1/workspaces`); per-workspace key listing (`GET /api/v1/keys` with `include_disabled`, `include_expired`); source analytics (`POST /api/v1/analytics/query` for `country`, `app`, `origin`); management keys omitted from `/keys`; `OAuth: ...` keys appeared despite docs. | Management key prefix; `/api/v1/organization/members`, `/organization/settings`, `/workspaces/{ref}/budgets`, `/credits`, `/activity`, `/generation`; remediation writes (`PATCH`/`DELETE`). | No audit log API endpoint; `/api/v1/keys` omits management keys (must review in console); `last_used_at == null` only guarantees no use since end of 2025. |
+| **Doubleword** | Live-validated for keys (2026-12-13) + `dw`/`dwctl` 8.94.2 source read | Personal (`StandardUser`) and org-owner Platform key inventory; org two-step lookup via `active_organization_id`; `last_used` update behavior (~2 min lag); silent deletion behavior; `dw login` OAuth 403; `GET /admin/api/v1/models`. | Org member listing (needed for orphan checks); non-owner member visibility; whether free calls (e.g., listing models) update `last_used`. | No read-only credential (Platform key acts with creator's permissions); no `expires_at` or `status` field; internal/`dw login` keys hidden; deleted keys vanish without markers; no audit log feed; cost/usage out of scope in current research. |
+| **Anthropic** | Partially live-validated with Console Admin key (2026-12-13) | `GET /v1/compliance/activities` (including `compliance_api_accessed` self-logging); `GET /v1/organizations/me`; `GET /v1/organizations/compliance_settings`; `GET /v1/organizations/api_keys` (confirmed no `last_used_at`); `GET /v1/compliance/organizations` → 403 for Console Admin key. | `GET /v1/organizations/analytics/usage` & `/analytics/cost` (including inferring `last_used_at` by `api_key_id`); `/users`, `/invites`, `/workspaces`, `/rate_limits`; Compliance Access Key (`sk-ant-api01-` for `read:compliance_org_data`); Spend Limits API (`read:spend_limits` not found in docs). | Console Admin keys (`sk-ant-admin01-`) have no selectable scopes, are not read-only on Admin API, and may carry Safety Cases review scopes; `/api_keys` has no `last_used_at`; Compliance API has no backfill. |
+| **OpenAI** | Docs-reviewed only (0 live calls) | None live-tested yet. | `GET /v1/organization/users`; project key `status`, `expires_at`, `spend_limit` and list pagination/filter params; project-level `/spend_limit`; `/costs` `group_by=api_key_id`; `request_count` field name on `/usage/*`; read-only Admin key UI preset & editability; UI expiry limits. | Audit logging must be enabled once (cannot be disabled without Support, no backfill, best-effort retention); only Organization Owners can create Admin keys. |
+
+---
+
+## 2. Data We Want to Collect — and Why
+
+Rather than dumping raw vendor JSON, `provaud` will normalize collected data into **six core domains**. Each domain answers specific security, governance, or cost-exposure audit questions while preserving provider-specific caveats so gaps are never silently hidden.
+
+### 2.1 API Keys & Privileged Credentials (`api_key`, `admin_credential`)
+
+* **Why we collect it (audit questions answered):**
+  * **Stale / dormant keys:** Which active keys have never been used or have been idle beyond policy (e.g., > 30 days)?
+  * **Non-expiring credentials:** Which keys have `expires_at == null` (or belong to a provider without expiration support)?
+  * **Rotation age:** Which keys exceed rotation policy based on `created_at`?
+  * **Orphaned keys:** Which keys are owned or created by users no longer in the organization's member list?
+  * **Over-privileged / excess admin credentials:** How many OpenAI `sk-admin-...` keys, Anthropic Console Admin keys (especially keys holding `read:compliance_review_items` or `write:compliance_review_cases`), Anthropic Compliance Access Keys with `read:compliance_user_data` / `delete:compliance_user_data`, Doubleword `purpose == platform` keys, or org-scoped OpenRouter management keys exist?
+  * **Secret-scanner correlation:** Safe prefix/suffix hints (`key_hint`) allow matching leaked secrets found in repos/logs without handling raw secret values.
+* **Normalized fields:**
+  `provider`, `key_id`, `name`, `key_hint`, `key_class` (`inference` | `admin` | `platform` | `management` | `compliance`), `container_id` (nullable for org-scoped keys), `owner_id` / `created_by`, `status` (`active` | `disabled` | `expired` | `inactive`), `created_at`, `last_used_at`, `last_used_source` (`direct` | `inferred` | `unavailable`), `expires_at`, `spend_limit_usd`, `limit_reset`, `scopes[]`, `model_access`, `tags[]`.
+* **Provider nuances & blind spots:**
+  * **Anthropic** `/v1/organizations/api_keys` does not return `last_used_at` (`live`); `last_used_at` must be inferred from `/analytics/usage` grouped by `api_key_id` (Console orgs only, `untested`) or marked `unavailable`.
+  * **OpenRouter** `last_used_at == null` means no usage recorded since the end of 2025 (if `usage > 0`, it was used prior to that cutoff). `/api/v1/keys` also omits management keys (`live`), so management keys require console review.
+  * **Doubleword** `last_used` lags up to ~2 minutes (`live`), hides internal/`dw login` keys (`source`), and omits `expires_at` and `status` (`live`).
+
+### 2.2 Organizations, Containers & Principals (`organization`, `container`, `principal`, `invite`)
+
+* **Why we collect it (audit questions answered):**
+  * **Isolation boundaries:** What projects (OpenAI) or workspaces (Anthropic, OpenRouter) exist, and are keys properly scoped to non-default containers?
+  * **Offboarding & orphan blast radius:** Which active keys belong to departed users or service accounts? (On Anthropic, removing a user stops personal keys from working, whereas service-account and workspace keys remain active.)
+  * **Privilege & onboarding hygiene:** Who holds `owner`/`admin` roles, and are there stale pending invites (e.g., Anthropic invites expire after 21 days)?
+* **Normalized fields:**
+  * `organization`: `provider`, `org_id`, `name`.
+  * `container`: `provider`, `container_id`, `name`, `is_default`, settings flags (e.g., OpenRouter `include_byok_in_budgets`).
+  * `principal`: `provider`, `principal_id`, `principal_type` (`user` | `service_account`), `email`, `role`, `status`.
+  * `invite`: `provider`, `invite_id`, `email`, `role`, `status`, `created_at`, `expires_at`.
+* **Provider nuances & blind spots:**
+  * **OpenRouter** requires enumerating workspaces and querying `/api/v1/keys` per `workspace_id`; an org-scoped key calling `/keys` without `workspace_id` sees only the default workspace.
+  * **Doubleword** `/users/current` `roles` (`StandardUser`, `BatchAPIUser`) does not indicate org ownership; org member listing for orphan checks is `untested`.
+
+### 2.3 Spend Controls, Budgets & Rate Limits (`spend_control`)
+
+* **Why we collect it (audit questions answered):**
+  * **Unbounded spend exposure:** If a key leaks today, is there a hard cap? Flag OpenRouter keys where `limit == null` (or `include_byok_in_limit == false` when BYOK is active), Doubleword inference keys with `spend_limit == null`, and OpenAI orgs/projects lacking `spend_limit` or `spend_alerts`.
+  * **Budget & rate-limit coverage:** Are per-workspace budgets (OpenRouter), per-member spend limits (Claude Enterprise), and project/workspace rate limits configured?
+* **Normalized fields:**
+  `provider`, `scope_level` (`org` | `container` | `principal` | `api_key`), `scope_id`, `limit_usd`, `remaining_usd`, `reset_interval`, `enforcement_status`, `alerts_enabled`, `includes_byok`, `rate_limits[]`.
+* **Provider nuances & blind spots:**
+  * **Anthropic** has no per-key spend limit field in `/api_keys`; spend limits are an Enterprise per-member feature, and workspace limits are reviewed in Console.
+  * **OpenAI** `GET /v1/organization/spend_limit` reports `threshold_amount` in cents; project-level `/spend_limit` is `unverified`.
+
+### 2.4 Usage, Cost & Source Attribution Telemetry (`usage_cost_bucket`, `usage_source`)
+
+* **Why we collect it (audit questions answered):**
+  * **Activity inference:** Fill the missing `last_used_at` on Anthropic keys using `/analytics/usage` (`group_by=api_key_id`).
+  * **Unfamiliar source / leak detection:** Identify unexpected `country`, `origin`, or `app` values per key on OpenRouter `/analytics/query` (`live`) or unexpected `inference_geo` on Anthropic (`docs`).
+  * **Anomalous usage & spend spikes:** Track per-key/per-container daily token and USD cost trends to pinpoint when unexpected usage started.
+* **Normalized fields:**
+  * `usage_cost_bucket`: `bucket_start`, `bucket_width`, `provider`, `container_id`, `api_key_id`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `request_count`, `cost_usd`.
+  * `usage_source`: `bucket_start`, `provider`, `api_key_id` (or key name), `country`, `origin`, `app`, `inference_geo`, `request_count`.
+* **Provider nuances & blind spots:**
+  * **Anthropic** `/analytics/cost` returns `cost.amount` as a decimal string **in cents** (divide by 100 for USD) and `list_amount` pre-discount; data lags 4–24 hours; `1m`/`1h`/`1d` buckets have max 31-day span (24h for `1m`) and 365-day lookback; `api_key_id` grouping works on Console orgs only.
+  * **OpenRouter** `/analytics/query` returns key **names** (not hashes) in `api_key_id`, so unique key names are an operational prerequisite; `country` and `origin` queries max out at 31 days per call; no IP address or device dimension exists; `app` and `origin` are likely client-supplied and spoofable (leads, not proof).
+  * **Doubleword** cost/usage telemetry is out of scope for now (basic cumulative `spend` / `total_spend` fields exist on key objects when limits are set).
+
+### 2.5 Control-Plane Audit Events & Auditability Posture (`audit_event`, `audit_posture`)
+
+* **Why we collect it (audit questions answered):**
+  * **Lifecycle attribution:** Who created, rotated, disabled, or deleted a key, invited a user, or changed a project/workspace setting, and from what IP/actor?
+  * **Audit trail blind spots (first-class findings):** Explicitly surface when OpenAI audit logging is disabled (no backfill), Anthropic Compliance API is disabled (`compliance_settings`), or a provider lacks an audit log API entirely (OpenRouter, Doubleword).
+  * **Self-audit of the audit credential:** Record what credential type, prefix, and scopes `provaud` itself ran with—flagging over-privileged audit tokens (e.g., Anthropic Console Admin keys carrying `read:compliance_review_items` or `write:compliance_review_cases`, or Doubleword non-read-only Platform keys).
+* **Normalized fields:**
+  * `audit_event`: `event_id`, `timestamp`, `provider`, `event_type`, `actor` (`id`, `type`, `email`, `ip_address`, `user_agent`), `resource` (`type`, `id`), `container_id`, `scopes[]`.
+  * `audit_posture`: `provider`, `audit_log_enabled`, `coverage_gaps[]`, `audit_credential_type`, `audit_credential_read_only`, `audit_credential_scopes[]`.
+* **Provider nuances & blind spots:**
+  * **Anthropic** Compliance Activity Feed logs `compliance_api_accessed` for successful calls (`live`), whereas refused 403 calls were not observed shortly afterward (`live`) and some calls leave no activity (`docs`), so absence of events does not prove non-use.
+
+### 2.6 Local Point-in-Time Snapshots & Diffs (Derived / Local)
+
+* **Why we collect it (audit questions answered):**
+  * **Silent deletion & drift detection:** On **Doubleword** (`live`), deleting a key removes it completely from subsequent listings with no deletion marker, timestamp, or actor. On **OpenRouter**, there is no audit log endpoint to show who created, changed, or deleted a key. Saving normalized point-in-time snapshots locally lets `provaud` diff runs to detect vanished keys, newly appeared keys, and limit/status changes (while noting that keys created and deleted between runs are still missed).
+
+---
+
+## 3. Available APIs & Collection Matrix
+
+### 3.1 Cross-Provider Capability Matrix
+
+| Data Domain | OpenAI | Anthropic | OpenRouter | Doubleword |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Key & Admin Credential Inventory** | **Docs / Unverified** (project keys + admin keys) | **Live** (`/api_keys`, no `last_used_at`) | **Live** (`/keys` per workspace; mgmt keys omitted) | **Live** (personal & org Platform keys; internal hidden) |
+| **2. Orgs, Containers & Principals** | **Docs / Unverified** (`/users` unverified; `/projects`, `/invites`) | **Live** (`/me`) + **Docs** (`/users`, `/invites`, `/workspaces`) | **Live** (`/workspaces`) + **Docs** (`/organization/members`, `/settings`) | **Live** (`/users/current` `active_organization_id`; member list untested) |
+| **3. Spend Controls & Rate Limits** | **Docs / Unverified** (`/spend_limit`, `/spend_alerts`, `/rate_limits`) | **Docs** (`/rate_limits`; Enterprise spend limits only) | **Docs** (`/workspaces/{ref}/budgets`, `/credits`, key `limit`) | **Live** (per-key `spend_limit` fields only) |
+| **4. Usage, Cost & Source Telemetry** | **Docs / Unverified** (`/usage/*`, `/costs`) | **Docs** (`/analytics/usage`, `/analytics/cost`, beta header) | **Live** (`/analytics/query`) + **Docs** (`/activity`, `/generation`) | **Out of scope** (key `spend` / `total_spend` only) |
+| **5. Control-Plane Audit & Posture** | **Docs** (`/audit_logs`; requires one-time enablement) | **Live** (`/compliance/activities`, `/compliance_settings`) + **Docs** (`/compliance/organizations`) | **Not available** (no audit log endpoint) | **Not available** (only `api_key.created` webhook in source) |
+| **6. Snapshot Diffs (Drift/Deletions)** | **Derived** (local snapshot diff) | **Derived** (local snapshot diff) | **Derived** (compensates for missing audit log) | **Derived** (essential: catches silent deletions) |
+
+---
+
+### 3.2 OpenAI (`https://api.openai.com/v1/organization`)
+
+* **Credential & Blast Radius:**
+  * Admin API Key (`sk-admin-...`), created only by Organization Owners.
+  * Set **Audit Logs Scope = Read**; verify whether a read-only preset / `organization.read` scope restricts writes (`unverified`). Set an explicit expiration (`expires_in_seconds` up to 31,536,000 via API).
+* **Collection Endpoints:**
+
+| Domain | Method & Path | Key Params / Notes | Evidence |
+| :--- | :--- | :--- | :--- |
+| **5. Audit** | `GET /v1/organization/audit_logs` | `event_types[]`, `actor_ids[]`, `actor_emails[]`, `project_ids[]`, `resource_ids[]`, `effective_at` (`gt`/`gte`/`lt`/`lte`, Unix sec), `after`, `before`, `limit` (1–100), `tenant_only`. Requires prior enablement; no backfill. | Docs |
+| **2. Principals** | `GET /v1/organization/users` | Organization members. | Unverified |
+| **2. Invites** | `GET /v1/organization/invites` | Pending invitations. | Docs |
+| **1. Admin Keys** | `GET /v1/organization/admin_api_keys` | Returns `last_used_at`, `expires_at`, `owner`, `redacted_value`. | Docs |
+| **2. Containers** | `GET /v1/organization/projects` | Enumerates `proj_...` IDs needed for project-scoped calls. | Docs |
+| **3. Rate Limits** | `GET /v1/organization/projects/{project_id}/rate_limits` | Per-project model rate limits. | Docs |
+| **1. Project Keys** | `GET /v1/organization/projects/{project_id}/api_keys` | `redacted_value`, `created_at`, `last_used_at`, `owner`; `status`, `expires_at`, `spend_limit` and list params (`after`, `limit`, `status`, `owner_project_access`) are unverified. | Docs / Unverified |
+| **2. Service Accts** | `GET /v1/organization/projects/{project_id}/service_accounts` | Project service accounts (`sa_...`). | Docs |
+| **3. Spend Controls** | `GET /v1/organization/spend_limit`<br>`GET /v1/organization/projects/{project_id}/spend_limit`<br>`GET /v1/organization/spend_alerts` | Org limit in cents; project spend limit is unverified. | Docs / Unverified |
+| **4. Usage** | `GET /v1/organization/usage/{completions,embeddings,images,moderations,audio_speeches,audio_transcriptions,vector_stores,code_interpreter_sessions,file_search_calls,web_search_calls}` | `start_time`, `end_time`, `bucket_width` (`1m`/`1h`/`1d`), `project_ids`, `api_key_ids`, `user_ids`, `models`, `group_by`. `request_count` field name unverified. | Docs / Unverified |
+| **4. Cost** | `GET /v1/organization/costs` | Daily USD spend; `group_by` includes `project_id`, `line_item` (`api_key_id` unverified). | Docs / Unverified |
+
+---
+
+### 3.3 Anthropic (`https://api.anthropic.com/v1`)
+
+* **Credentials & Blast Radius:**
+  * **Console Admin API key (`sk-ant-admin01-`):** Reaches Admin API, Usage & Cost APIs, and `GET /v1/compliance/activities` (only if Compliance API was enabled when key was created). **Not read-only on Admin API** and may carry Safety Cases review scopes (`read:compliance_review_items`, `write:compliance_review_cases`). Preflight-check prefix (do not trust env var names).
+  * **Compliance Access Key (`sk-ant-api01-`, Claude Enterprise only):** Scoped; select only `read:compliance_activities` and `read:compliance_org_data` (avoid `read:compliance_user_data` and `delete:compliance_user_data`). Scopes are immutable and keys do not auto-expire.
+  * **Analytics API Key (`read:analytics`, Claude Enterprise only):** Used for Usage & Cost on Enterprise orgs.
+  * **Required headers:** `x-api-key` + `anthropic-version` on every call; add `anthropic-beta: analytics-usage-cost-2026-08-24` for beta analytics.
+* **Collection Endpoints:**
+
+| Domain | Method & Path | Key Params / Notes | Evidence |
+| :--- | :--- | :--- | :--- |
+| **2. Org** | `GET /v1/organizations/me` | Org metadata. | Live |
+| **5. Posture** | `GET /v1/organizations/compliance_settings` | Returns `state.type` (e.g., `enabled`). | Live |
+| **2. Principals** | `GET /v1/organizations/users`<br>`GET /v1/organizations/invites` | Roles (`user`, `claude_code_user`, `developer`, `billing`, `admin`); invites expire after 21 days. | Docs |
+| **2. Containers** | `GET /v1/organizations/workspaces` | Pass `include_default=true` to include the default workspace. | Docs |
+| **3. Rate Limits** | `GET /v1/organizations/rate_limits`<br>`GET /v1/organizations/workspaces/{workspace_id}/rate_limits` | Org and per-workspace rate limits. | Docs |
+| **1. API Keys** | `GET /v1/organizations/api_keys` | Filters: `status`, `workspace_id`, `limit`. **Omit `workspace_id` to see org-scoped keys.** Returns `expires_at`, `principal`, `scope`, `partial_key_hint`, `created_at`, `created_by`; **no `last_used_at`**. | Live |
+| **4. Usage & Cost** | `GET /v1/organizations/analytics/usage`<br>`GET /v1/organizations/analytics/cost` | Beta header required; `group_by[]` (up to 5: `model`, `workspace_id`, `api_key_id` [Console only], `actor`, `actor_type`, `service_tier`, `context_window`, `inference_geo`, `cost_type`, `token_type`); `1m`/`1h`/`1d`; max 31d (24h for `1m`); 4–24h lag; cost in cents string (`/ 100`). Legacy fallback: `/usage_report/messages`, `/cost_report` (Console only). | Docs |
+| **5. Audit** | `GET /v1/compliance/activities` | Cursor-paginated; `activity_types[]` (e.g., `admin_api_key_created`, `compliance_api_accessed`). | Live |
+| **2. / 5. Compliance Org** | `GET /v1/compliance/organizations` | Needs `read:compliance_org_data` or `read:org_audit`; returns 403 for Console Admin keys. | Live (403) / Docs |
+
+---
+
+### 3.4 OpenRouter (`https://openrouter.ai/api/v1`)
+
+* **Credential & Blast Radius:**
+  * Management API Key (prefix `unverified`), scoped to organization, workspace, or personal.
+  * Supports **Access level → Custom → Read Only** per resource: `API keys`, `Workspaces`, `Budgets`, `Organization members`, `Organization settings`, `Activity`, `Analytics`, `Billing`, `Generations`. Grants and scope are fixed at creation.
+* **Collection Endpoints:**
+
+| Domain | Method & Path | Key Params / Notes | Evidence |
+| :--- | :--- | :--- | :--- |
+| **2. Containers** | `GET /api/v1/workspaces` | `offset`, `limit` (1–100). Must run first to enumerate all workspaces. | Live |
+| **1. API Keys** | `GET /api/v1/keys`<br>`GET /api/v1/keys/{hash}`<br>`GET /api/v1/key` | Paginate by `offset` (up to 100/page; no `limit` param). Pass `workspace_id` per workspace + `include_disabled=true` + `include_expired=true`. Management keys are omitted. | Live |
+| **3. Budgets** | `GET /api/v1/workspaces/{workspace_ref}/budgets` | Requires `Budgets` Read Only. | Docs |
+| **2. Org Governance** | `GET /api/v1/organization/settings`<br>`GET /api/v1/organization/members` | Require org-scoped key with matching grants. | Docs |
+| **3. Credits** | `GET /api/v1/credits` | Requires `Billing` Read Only. | Docs |
+| **4. Activity** | `GET /api/v1/activity` | Last 30 completed UTC days (`date`, `api_key_hash`, `user_id`, `workspace_id`, `group_by=workspace`). | Docs |
+| **4. Source Analytics** | `GET /api/v1/analytics/meta`<br>`POST /api/v1/analytics/query` | Read-only POST query (`country`, `origin`, `app` with `api_key_id`, `granularity: day`). `country`/`origin` capped at 31 days/call; `api_key_id` returns key **name**. | Live |
+| **4. Request Lookup** | `GET /api/v1/generation?id={generation_id}` | Requires `Generations` Read Only. | Docs |
+
+---
+
+### 3.5 Doubleword (`https://app.doubleword.ai/admin/api/v1`)
+
+* **Credential & Blast Radius:**
+  * **Platform key** (no read-only option documented; acts within creator's permissions; no expiry found—delete temporary audit keys when done).
+  * Store in `DOUBLEWORD_PLATFORM_KEY` (not `DW_API_KEY`, which the `dw` CLI reads). `dw login` OAuth tokens get `403` on `/admin/api/v1/*`.
+* **Collection Endpoints:**
+
+| Domain | Method & Path | Key Params / Notes | Evidence |
+| :--- | :--- | :--- | :--- |
+| **2. Context** | `GET /admin/api/v1/users/current` | Read `active_organization_id` to detect org context. | Live |
+| **1. Key Inventory** | `GET /admin/api/v1/users/current/api-keys?skip=0&limit=100`<br>`GET /admin/api/v1/users/{active_organization_id}/api-keys?skip=0&limit=100` | Org accounts return `[]` on `/users/current/api-keys` and require the org ID path. Returns `created_at`, `last_used` (~2 min lag), `purpose`, `created_by`, `user_id`, `model_access`, `spend_limit*`, `spend`, `total_spend`. | Live |
+| **2. Models** | `GET /admin/api/v1/models` | Accessible with Platform key; useful for validating `model_access` references. | Live |
+
+---
+
+## 4. Go Architecture Guardrails (MCP-Ready Without Scoping MCP Yet)
+
+The Go implementation should borrow the clean, dependency-light structure of [`mdfranz/bskyban`](https://github.com/mdfranz/bskyban) so that adding a future MCP front end (`internal/mcp`) requires zero rewrites of collection, normalization, or audit logic. *(Note: `https://github.com/mdfranz/gdocs-go-mcp` was not publicly accessible on GitHub during planning; any specific conventions from it can be folded in once shared.)*
+
+### 4.1 Strict Downward Package Layering
+
+Mirror `bskyban`'s unidirectional dependency tree (`cmd -> front ends -> app -> store -> providers -> model/telemetry`):
+
+```text
+cmd/provaud
+  ├── internal/cli          # CLI subcommands & text/JSON formatters (Phase 2)
+  └── (future: internal/mcp, internal/tui — neither imports the other)
+        │
+        ▼
+  internal/app              # Orchestration: collect, normalize, check rules, diff snapshots
+        │
+        ├──▶ internal/config  # Target definitions (§5)
+        ├──▶ internal/secrets # Secret reference resolvers (env first)
+        ├──▶ internal/store # Atomic JSON snapshots + append-only JSONL run/audit log
+        └──▶ internal/provider
+               ├── internal/provider/openai
+               ├── internal/provider/anthropic
+               ├── internal/provider/openrouter
+               └── internal/provider/doubleword
+                     │
+                     ▼
+               internal/model, internal/telemetry, internal/sanitize
+```
+
+### 4.2 Design Constraints That Keep Future MCP Unblocked
+
+1. **Pure data-returning application core (`internal/app`):**
+   Every operation accepts `context.Context` and typed request/filter structs and returns structured, JSON-serializable Go structs (`internal/model`) plus typed errors. `internal/app` never reads `os.Args`, never parses flags, and never prints directly to `os.Stdout`/`os.Stderr`. Future MCP tool handlers become thin wrappers around `app` methods.
+2. **Narrow per-domain capability interfaces (`internal/provider`):**
+   Avoid a monolithic provider interface that forces fake implementations for unsupported features. Define small, composable read-only interfaces:
+   * `KeyLister`
+   * `ContainerLister`
+   * `PrincipalLister`
+   * `SpendControlLister`
+   * `UsageQuerier`
+   * `AuditEventLister`
+   * `PostureInspector` (reports credential type/scopes and provider-level blind spots)
+   Missing interfaces on a provider automatically populate `audit_posture.coverage_gaps[]` rather than silently returning empty lists.
+3. **Dependency-light hand-written `net/http` clients (`internal/provider/*`):**
+   Following `bskyban`'s `internal/bsky`, avoid heavy inference SDKs that lag behind or omit admin/compliance endpoints. Centralize HTTP retries/rate-limit backoff, pagination helpers, explicit timeouts, and error sanitization in shared provider helpers.
+4. **Read-only by construction:**
+   Collection packages only issue read operations (`GET`, plus OpenRouter's read-only `POST /api/v1/analytics/query`). If remediation writes are ever added later, they live behind an explicit opt-in boundary (never inside collection interfaces).
+5. **Referenced credentials with preflight validation (see §5):**
+   Resolve keys through secret references (environment variables first); never write credentials to snapshots or logs. Validate key prefixes/types before auditing (e.g., distinguish Anthropic `sk-ant-admin01-` vs. `sk-ant-api01-`; keep `DOUBLEWORD_PLATFORM_KEY` separate from `DW_API_KEY`).
+6. **Atomic local snapshots & append-only run log (`internal/store`):**
+   Mirror `bskyban`'s atomic temp-file + rename for point-in-time snapshots (enabling Doubleword silent-deletion diffs and OpenRouter change tracking) and append-only JSONL for execution/audit logs.
+7. **Hermetic tests & optional OpenTelemetry:**
+   Build `httptest`-based fake provider servers (mirroring `bskyban`'s `internal/testpds`) so `go test -race ./...` makes zero external network calls. Include optional OTLP/HTTP trace export (`internal/telemetry`) gated on `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`.
+8. **Untrusted remote metadata sanitization:**
+   Provider-returned key names, descriptions, origins, and error strings may contain control sequences or untrusted text; sanitize at decode/display boundaries (mirroring `bskyban`'s `internal/termtext`).
+
+---
+
+## 5. API Key Management (provaud's Own Credentials)
+
+This section covers the credentials `provaud` *uses*. Auditing the keys that exist at a provider is §2.1.
+
+### 5.1 Requirements
+
+| Requirement | When |
+| :--- | :--- |
+| Read credentials from environment variables. | Initial |
+| Audit more than one org for the same provider (e.g., two Anthropic or two OpenAI orgs) in one run. Uncommon: one org per provider stays zero-config. | Initial |
+| Resolve credentials from a cloud secrets manager (Google Secret Manager, AWS Secrets Manager). | Planned; design for it now |
+| Audit AWS, GCP, or Azure as providers. | Long-term; do not preclude |
+
+`provaud` only reads secrets. It never creates, rotates, writes, or caches them.
+
+### 5.2 Model: Targets and Secret References
+
+* A **target** is one thing to audit: a unique `name`, a `provider`, and its authentication. All collection, snapshots, and findings are per target, not per provider.
+* A target maps **credential roles** to secret references, because one org may need several keys (e.g., Anthropic `admin`, `compliance`, `analytics`).
+* A **secret reference** is a URI that says where a value lives, never the value itself:
+
+| Scheme | Example | Phase |
+| :--- | :--- | :--- |
+| `env://` | `env://ANTHROPIC_ADMIN_KEY_ACME` | Initial |
+| `gcp-sm://` | `gcp-sm://projects/p/secrets/s/versions/latest` | Planned |
+| `aws-sm://` | `aws-sm://arn:aws:secretsmanager:...` | Planned |
+
+Resolvers sit behind one small interface in `internal/secrets`, selected by scheme. Until a scheme is implemented, using it is a clear "not supported" error. Cloud resolvers authenticate with the platform's ambient identity (Application Default Credentials, AWS SDK credential chain) and need only read access to the named secrets.
+
+### 5.3 Default: No Config File
+
+With no config file, `provaud` creates one implicit target, named after the provider, for each of these variables that is set:
+
+| Provider | Role | Environment Variable |
+| :--- | :--- | :--- |
+| Anthropic | `admin` | `ANTHROPIC_ADMIN_KEY` |
+| OpenAI | `admin` | `OPENAI_ADMIN_KEY` |
+| OpenRouter | `management` | `OPENROUTER_MANAGEMENT_KEY` |
+| Doubleword | `platform` | `DOUBLEWORD_PLATFORM_KEY` |
+
+Variables for optional Anthropic roles (`compliance`, `analytics`) are named when those roles are implemented. Inference key variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DW_API_KEY`) are never read.
+
+### 5.4 Multiple Orgs: Config File
+
+A config file declares targets explicitly and replaces the implicit ones. It holds references only, so it contains no secrets; literal values are rejected. The format (JSON shown) is an open decision.
+
+```json
+{
+  "targets": [
+    {
+      "name": "anthropic-prod",
+      "provider": "anthropic",
+      "expect_org_id": "<org id>",
+      "credentials": { "admin": "env://ANTHROPIC_ADMIN_KEY_PROD" }
+    },
+    {
+      "name": "anthropic-research",
+      "provider": "anthropic",
+      "credentials": { "admin": "env://ANTHROPIC_ADMIN_KEY_RESEARCH" }
+    }
+  ]
+}
+```
+
+### 5.5 Rules
+
+1. **No fallback:** if a declared reference fails to resolve, that target fails. Never substitute a default variable, which could silently audit the wrong org.
+2. **Verify identity:** record the org ID each credential actually reaches and fail the target if it differs from `expect_org_id` or from the previous snapshot. Sources: Anthropic `/v1/organizations/me` (`live`), Doubleword `active_organization_id` (`live`, org accounts); OpenAI and OpenRouter need verification.
+3. **Isolate targets:** each has its own client, credentials, rate-limit backoff, and snapshot history. No package-level credential state. Comparing snapshots across targets would report false deletions.
+4. **Fail independently:** one target's failure is reported as a coverage gap and does not stop the others.
+5. **Contain secret values:** carry them in a type that redacts itself in logs, errors, and JSON. Resolve at run time and keep in memory only.
+6. **Label all output:** every normalized record carries `target` and `org_id` alongside `provider`.
+
+### 5.6 Keeping Cloud Provider Auditing Possible
+
+A cloud secrets manager (where `provaud` gets a key) and a cloud audit provider (what `provaud` inspects) are separate things, in separate packages. To avoid blocking the latter:
+
+* **Authentication is not always a secret string.** Each provider validates its own target's auth settings. LLM providers require `credentials`; a cloud provider could instead use ambient identity or role assumption.
+* **Targets accept provider-specific settings** (e.g., regions, role ARN), decoded by the provider package.
+* **"Org" is a generic account boundary.** It can later hold an AWS organization or account, a GCP organization or project, or an Azure tenant or subscription. Containers may need a nullable `parent_id` for deeper hierarchies.
+* **No closed enums** for `provider`, `key_class`, or credential roles in the core model.
+* **SDKs stay contained:** cloud SDKs are imported only by their own resolver or provider packages. The hand-written `net/http` guardrail (§4.2) applies to the LLM providers, not to cloud request signing and auth.
+
+No cloud provider interfaces or stubs are built now.
+
+---
+
+## 6. Pre-Implementation Verification Backlog & Open Decisions
+
+### 6.1 Live API Verification Backlog (Before Writing Provider Clients)
+
+1. **Anthropic (highest value, partial live access already exists):**
+   * Test `GET /v1/organizations/analytics/usage` and `/analytics/cost` with `anthropic-beta: analytics-usage-cost-2026-08-24` and `group_by[]=api_key_id` to verify inferring `last_used_at` and cent-string cost normalization.
+   * Test `GET /v1/organizations/users`, `/invites`, `/workspaces?include_default=true`, and `/rate_limits`.
+   * If a Claude Enterprise Compliance Access Key (`sk-ant-api01-`) is available, verify `GET /v1/compliance/organizations`.
+2. **OpenAI (currently 0 live checks):**
+   * Verify `GET /v1/organization/users`, project key fields (`status`, `expires_at`, `spend_limit`) and pagination params, `GET /v1/organization/projects/{project_id}/spend_limit`, `request_count` field name on `/usage/completions`, and `/costs` `group_by=api_key_id`.
+   * Confirm read-only Admin key permission scope behavior (whether writes return `403`).
+3. **OpenRouter:**
+   * Verify `GET /api/v1/organization/members`, `/organization/settings`, `/workspaces/{ref}/budgets`, `/credits`, and `/activity` with a Read Only management key.
+   * Record the exact management key prefix for preflight validation.
+4. **Doubleword:**
+   * Check whether an organization member listing endpoint exists in `dwctl` / hosted API for orphan key detection.
+   * Confirm non-owner Platform key visibility and whether `GET /admin/api/v1/models` updates `last_used`.
+
+### 6.2 Open Design Decisions for Next Planning Pass
+
+* **MVP v1 cutline:** Which providers and domains ship first (e.g., Key Inventory + Posture + Snapshot Diffs across OpenRouter, Anthropic, and Doubleword first, or all four providers together)?
+* **Config file:** Format (JSON needs only the standard library; YAML/TOML need a dependency) and default location.
+* **Snapshot & state storage format:** Per-target directory layout and retention for point-in-time snapshots (e.g., XDG state dir vs. explicit `--state-dir`).
+* **Policy thresholds & configuration:** Where stale-day thresholds, rotation max-age, expected OpenRouter origins/countries, and allowlisted admin keys live (CLI flags vs. YAML/TOML/JSON policy file).
+* **Output formats:** JSON schema for machine consumption / future MCP parity vs. human-readable terminal summary.
