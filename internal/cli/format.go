@@ -62,12 +62,52 @@ func writeText(w io.Writer, r model.Report) error {
 		writeTally(&b, r.Keys)
 	}
 
+	if r.Changes != nil {
+		if err := writeChanges(&b, *r.Changes); err != nil {
+			return err
+		}
+	}
+
 	b.WriteString("\nNot covered:\n")
 	for _, g := range r.Coverage.Gaps {
 		fmt.Fprintf(&b, "  - %s\n", g)
 	}
 	_, err := w.Write(b.Bytes())
 	return err
+}
+
+func writeChanges(b *bytes.Buffer, diff model.SnapshotDiff) error {
+	b.WriteString("\nSnapshot changes\n")
+	switch diff.Status {
+	case model.SnapshotNoBaseline:
+		b.WriteString("No previous snapshot. Saved this run as the baseline.\n")
+	case model.SnapshotSkipped:
+		fmt.Fprintf(b, "Comparison skipped because %s. Saved this run as the baseline.\n", diff.Reason)
+	case model.SnapshotCompared:
+		fmt.Fprintf(b, "%d new, %d vanished, %d changed\n", len(diff.New), len(diff.Vanished), len(diff.Changed))
+		if len(diff.New)+len(diff.Vanished)+len(diff.Changed) > 0 {
+			t := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(t, "CHANGE\tKEY\tWORKSPACE\tFIELDS")
+			writeRow := func(change string, key model.SnapshotKey, fields string) {
+				fmt.Fprintf(t, "%s\t%s\t%s\t%s\n", change,
+					sanitize.Text(key.Name, nameWidth), sanitize.Text(key.ContainerID, sanitize.MaxLen), fields)
+			}
+			for _, key := range diff.New {
+				writeRow("new", key, "-")
+			}
+			for _, key := range diff.Vanished {
+				writeRow("vanished", key, "-")
+			}
+			for _, change := range diff.Changed {
+				writeRow("changed", change.After, strings.Join(change.Fields, ", "))
+			}
+			if err := t.Flush(); err != nil {
+				return err
+			}
+		}
+	}
+	fmt.Fprintln(b, diff.Note)
+	return nil
 }
 
 func keyRow(k model.AuditedKey, now time.Time) []string {

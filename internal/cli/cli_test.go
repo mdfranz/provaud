@@ -23,8 +23,16 @@ type result struct {
 
 func run(t *testing.T, s *testrouter.Server, key string, flags ...string) result {
 	t.Helper()
+	return runWithState(t, s, key, t.TempDir(), flags...)
+}
+
+func runWithState(t *testing.T, s *testrouter.Server, key, stateHome string, flags ...string) result {
+	t.Helper()
 	logPath := filepath.Join(t.TempDir(), "state", "provaud.log")
-	vars := map[string]string{"OPENROUTER_MANAGEMENT_KEY": key, "PROVAUD_LOG_PATH": logPath, "PROVAUD_LOG_LEVEL": "debug"}
+	vars := map[string]string{
+		"OPENROUTER_MANAGEMENT_KEY": key, "PROVAUD_LOG_PATH": logPath, "PROVAUD_LOG_LEVEL": "debug",
+		"XDG_STATE_HOME": stateHome,
+	}
 	var out, errOut bytes.Buffer
 	code := Run(context.Background(), append([]string{"audit", "openrouter"}, flags...), Env{
 		Getenv: func(k string) string { return vars[k] },
