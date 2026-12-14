@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -24,6 +25,12 @@ type Failure struct {
 	Body       string // raw body; overrides Message
 }
 
+// Member is a workspace member of the fake.
+type Member struct{ UserID, Role string }
+
+// OrgMember is an organization member of the fake.
+type OrgMember struct{ ID, Email, FirstName, LastName string }
+
 // Server is the fake. Set its fields before making requests.
 type Server struct {
 	// Workspaces lists workspace IDs; Keys maps a workspace ID to key names.
@@ -33,6 +40,19 @@ type Server struct {
 	PageSize   int
 	// Fields overrides the listed fields of the key with that name.
 	Fields map[string]map[string]any
+	// Members and Budgets are per workspace ID: its members, and how many
+	// budgets it has. Workspaces not listed have none.
+	Members map[string][]Member
+	Budgets map[string]int
+	// OrgMembers is served at /organization/members; set it to nil to answer 403, as for a
+	// workspace-scoped key.
+	OrgMembers []OrgMember
+	// NoKeyWorkspaceID leaves workspace_id off listed keys.
+	NoKeyWorkspaceID bool
+	// Settings overrides fields of a workspace's settings.
+	Settings map[string]map[string]any
+	// Forbidden lists paths that answer 403, as for a key of the wrong scope.
+	Forbidden map[string]bool
 	// WorkspaceScoped makes /workspaces answer 403.
 	WorkspaceScoped bool
 	// Failures are consumed in order, per path, before normal responses.
@@ -47,7 +67,7 @@ type Server struct {
 // New starts a server that is closed when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{PageSize: 100, Keys: map[string][]string{}, Failures: map[string][]Failure{}}
+	s := &Server{PageSize: 100, Keys: map[string][]string{}, Failures: map[string][]Failure{}, Members: map[string][]Member{}, Budgets: map[string]int{}, OrgMembers: []OrgMember{}}
 	hs := httptest.NewServer(s)
 	t.Cleanup(hs.Close)
 	s.URL = hs.URL
@@ -76,8 +96,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, queue[0])
 		return
 	}
+	if s.Forbidden[r.URL.Path] {
+		fail(w, Failure{Status: http.StatusForbidden, Message: "requires an organization-scoped management key"})
+		return
+	}
 	q := r.URL.Query()
+	if id, rest, ok := workspacePath(r.URL.Path); ok {
+		s.workspace(w, id, rest, q.Get("offset"))
+		return
+	}
 	switch r.URL.Path {
+	case "/organization/members":
+		if s.OrgMembers == nil {
+			fail(w, Failure{Status: http.StatusForbidden, Message: "requires an organization-scoped management key"})
+			return
+		}
+		data := []map[string]any{}
+		for _, m := range pageOf(s.OrgMembers, q.Get("offset"), s.PageSize) {
+			data = append(data, map[string]any{
+				"id": m.ID, "email": m.Email, "first_name": m.FirstName, "last_name": m.LastName,
+				"role": "org:member", "external_id": nil,
+			})
+		}
+		reply(w, map[string]any{"data": data, "total_count": len(s.OrgMembers)})
 	case "/workspaces":
 		if s.WorkspaceScoped {
 			fail(w, Failure{Status: http.StatusForbidden, Message: "requires an organization-scoped management key"})
@@ -101,6 +142,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"created_at": "2026-01-02T03:04:05.123456+00:00", "limit": nil, "expires_at": nil,
 				"tags": []map[string]any{{"key": "team", "value": nil}},
 			}
+			if s.NoKeyWorkspaceID {
+				delete(key, "workspace_id")
+			}
 			maps.Copy(key, s.Fields[name])
 			data = append(data, key)
 		}
@@ -110,10 +154,60 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// workspacePath splits /workspaces/{id}[/rest].
+func workspacePath(path string) (id, rest string, ok bool) {
+	p, found := strings.CutPrefix(path, "/workspaces/")
+	if !found || p == "" {
+		return "", "", false
+	}
+	id, rest, _ = strings.Cut(p, "/")
+	return id, rest, true
+}
+
+// workspace answers the per-workspace endpoints. The id "default" names the
+// workspace a key without workspace_id reaches.
+func (s *Server) workspace(w http.ResponseWriter, id, rest, offset string) {
+	if id == "default" {
+		id = "ws-default"
+	}
+	switch rest {
+	case "":
+		d := map[string]any{
+			"id": id, "name": "name of " + id, "created_at": "2026-01-02T03:04:05Z",
+			"default_guardrail_id": nil, "include_byok_in_budgets": false,
+			"is_observability_io_logging_enabled": false, "is_observability_broadcast_enabled": false,
+			"is_data_discount_logging_enabled": false, "disabled_server_tools": []string{},
+		}
+		maps.Copy(d, s.Settings[id])
+		reply(w, map[string]any{"data": d})
+	case "members":
+		data := []map[string]any{}
+		for i, m := range pageOf(s.Members[id], offset, s.PageSize) {
+			data = append(data, map[string]any{
+				"id": fmt.Sprintf("member-%s-%d", offset, i), "user_id": m.UserID, "role": m.Role,
+				"workspace_id": id, "created_at": "2026-01-03T00:00:00Z",
+			})
+		}
+		reply(w, map[string]any{"data": data, "total_count": len(s.Members[id])})
+	case "budgets":
+		data := make([]map[string]any, s.Budgets[id])
+		for i := range data {
+			data[i] = map[string]any{"id": fmt.Sprintf("budget-%d", i)}
+		}
+		reply(w, map[string]any{"data": data, "include_byok_in_budgets": false})
+	default:
+		fail(w, Failure{Status: http.StatusNotFound, Message: "not found"})
+	}
+}
+
 func (s *Server) page(all []string, offset string) []string {
+	return pageOf(all, offset, s.PageSize)
+}
+
+func pageOf[T any](all []T, offset string, size int) []T {
 	n, _ := strconv.Atoi(offset) // a missing offset means zero
 	n = min(n, len(all))
-	return all[n:min(n+s.PageSize, len(all))]
+	return all[n:min(n+size, len(all))]
 }
 
 func orEmpty(d []map[string]any) []map[string]any {

@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -77,6 +79,7 @@ func writeText(w io.Writer, r model.Report) error {
 	}
 	anthropic := r.Provider == "anthropic"
 	openAI := r.Provider == "openai"
+	openRouter := r.Provider == "openrouter"
 	if anthropic {
 		stale := ""
 		if !r.Thresholds.NoStale {
@@ -123,7 +126,7 @@ func writeText(w io.Writer, r model.Report) error {
 			header = pick(header, columns)
 			container = "PROJECT"
 		}
-		if openAI {
+		if openAI || openRouter {
 			header = slices.Insert(header, 2, "OWNER")
 		}
 		if showWorkspace {
@@ -166,7 +169,7 @@ func writeText(w io.Writer, r model.Report) error {
 					}
 				}
 			}
-			if openAI {
+			if openAI || openRouter {
 				row = slices.Insert(row, 2, sanitize.Text(ownerLabel(k.Key, principals), nameWidth))
 			}
 			if showWorkspace {
@@ -185,6 +188,25 @@ func writeText(w io.Writer, r model.Report) error {
 
 	if r.Changes != nil {
 		if err := writeChanges(&b, *r.Changes); err != nil {
+			return err
+		}
+	}
+
+	if r.Provider == "openrouter" && len(r.Principals) > 0 {
+		b.WriteString("\nWorkspace members:\n")
+		names := map[string]string{}
+		for _, c := range r.Containers {
+			names[c.ID] = c.Name
+		}
+		members := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		for _, p := range r.Principals {
+			keys := "?"
+			if p.KeyCount != nil {
+				keys = strconv.Itoa(*p.KeyCount)
+			}
+			fmt.Fprintf(members, "  %s\t%s\t%s keys\t%s\n", sanitize.Text(cmp.Or(p.Email, p.ID), nameWidth), sanitize.Text(p.Role, sanitize.MaxLen), keys, sanitize.Text(cmp.Or(names[p.ContainerID], p.ContainerID), nameWidth))
+		}
+		if err := members.Flush(); err != nil {
 			return err
 		}
 	}
@@ -302,8 +324,13 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 // ownerLabel names a key's owner as specifically as the report's principals
 // allow, falling back to the owner ID.
 func ownerLabel(k model.Key, principals map[string]model.Principal) string {
-	p := principals[k.OwnerID]
-	for _, s := range []string{p.Email, p.Name, k.OwnerID} {
+	id := k.OwnerID
+	if id == "" {
+		// OpenRouter keys have a creator and no separate owner.
+		id = k.CreatedBy
+	}
+	p := principals[id]
+	for _, s := range []string{p.Email, p.Name, id} {
 		if s != "" {
 			return s
 		}

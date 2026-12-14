@@ -3,6 +3,7 @@ package openrouter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -107,6 +108,105 @@ func (c *Client) Keys(ctx context.Context, workspaceID string) ([]Key, error) {
 		cleanKey(&all[i])
 	}
 	return all, nil
+}
+
+// WorkspaceMembers lists a workspace's members. An ID of "default" names the
+// credential's default workspace.
+func (c *Client) WorkspaceMembers(ctx context.Context, workspaceID string) ([]Member, error) {
+	members, err := listCounted(ctx, c, "/workspaces/"+url.PathEscape(workspaceID)+"/members",
+		func(m Member) string { return m.UserID })
+	if err != nil {
+		return nil, err
+	}
+	for i := range members {
+		m := &members[i]
+		m.ID, m.UserID, m.Role, m.WorkspaceID = clean(m.ID), clean(m.UserID), clean(m.Role), clean(m.WorkspaceID)
+	}
+	return members, nil
+}
+
+// OrgMembers lists the organization's members. A workspace-scoped key gets a
+// 403 APIError.
+func (c *Client) OrgMembers(ctx context.Context) ([]OrgMember, error) {
+	members, err := listCounted(ctx, c, "/organization/members", func(m OrgMember) string { return m.ID })
+	if err != nil {
+		return nil, err
+	}
+	for i := range members {
+		m := &members[i]
+		m.ID, m.Email, m.Role = clean(m.ID), clean(m.Email), clean(m.Role)
+		cleanPtr(m.FirstName)
+		cleanPtr(m.LastName)
+	}
+	return members, nil
+}
+
+// listCounted pages through a list that reports total_count. A count that moves
+// or does not match what was read is an error, so a truncated list is never
+// reported as complete.
+func listCounted[T any](ctx context.Context, c *Client, path string, id func(T) string) ([]T, error) {
+	total := -1
+	all, err := paginate(func(offset int) ([]T, error) {
+		var page struct {
+			Data       *[]T `json:"data"`
+			TotalCount *int `json:"total_count"`
+		}
+		q := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {"100"}}
+		if err := c.http.Get(ctx, path, q, &page); err != nil {
+			return nil, err
+		}
+		if page.Data == nil || page.TotalCount == nil {
+			return nil, fmt.Errorf("openrouter: %s response has no data or total_count field", path)
+		}
+		if total >= 0 && *page.TotalCount != total {
+			return nil, fmt.Errorf("openrouter: %s count changed during listing; run again", path)
+		}
+		total = *page.TotalCount
+		return *page.Data, nil
+	}, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(all) != total {
+		return nil, fmt.Errorf("openrouter: got %d of %d from %s", len(all), total, path)
+	}
+	return all, nil
+}
+
+// Workspace reads one workspace's settings. An ID of "default" names the
+// credential's default workspace.
+func (c *Client) Workspace(ctx context.Context, workspaceID string) (WorkspaceDetail, error) {
+	var resp struct {
+		Data *WorkspaceDetail `json:"data"`
+	}
+	if err := c.http.Get(ctx, "/workspaces/"+url.PathEscape(workspaceID), nil, &resp); err != nil {
+		return WorkspaceDetail{}, err
+	}
+	if resp.Data == nil {
+		return WorkspaceDetail{}, errors.New("openrouter: workspace response has no data field")
+	}
+	d := *resp.Data
+	d.ID, d.Name = clean(d.ID), clean(d.Name)
+	if d.ID == "" {
+		return WorkspaceDetail{}, errors.New("openrouter: workspace has no id")
+	}
+	cleanPtr(d.DefaultGuardrailID)
+	return d, nil
+}
+
+// WorkspaceBudgets counts a workspace's budgets. The item shape is not known,
+// so only the count is returned.
+func (c *Client) WorkspaceBudgets(ctx context.Context, workspaceID string) (int, error) {
+	var resp struct {
+		Data *[]json.RawMessage `json:"data"`
+	}
+	if err := c.http.Get(ctx, "/workspaces/"+url.PathEscape(workspaceID)+"/budgets", nil, &resp); err != nil {
+		return 0, err
+	}
+	if resp.Data == nil {
+		return 0, errors.New("openrouter: budgets response has no data field")
+	}
+	return len(*resp.Data), nil
 }
 
 // paginate reads by offset. Each request after the first starts one item early:
