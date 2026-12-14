@@ -22,15 +22,16 @@ import (
 
 // Options carries dependencies. Zero values select production defaults.
 type Options struct {
-	Getenv     func(string) string
-	Log        *slog.Logger
-	OpenRouter openrouter.Options
-	Anthropic  anthropic.Options
-	OpenAI     openai.Options
-	Now        func() time.Time
-	StateDir   string
-	RunID      string
-	Store      store.StateStore
+	Getenv        func(string) string
+	Log           *slog.Logger
+	OpenRouter    openrouter.Options
+	Anthropic     anthropic.Options
+	OpenAI        openai.Options
+	Now           func() time.Time
+	StateDir      string
+	RunID         string
+	Store         store.StateStore
+	TargetOptions func(config.Target, Options) Options
 }
 
 func wrapTransport(base http.RoundTripper, log *slog.Logger, t config.Target, o Options) (http.RoundTripper, *store.RecordingTransport) {
@@ -62,6 +63,9 @@ var openRouterGaps = []string{
 func AuditOpenRouter(ctx context.Context, t config.Target, th model.Thresholds, o Options) (model.Report, error) {
 	key, err := t.Credential("management", o.Getenv)
 	if err != nil {
+		return model.Report{}, err
+	}
+	if err := checkExpectedOrg(t, ""); err != nil {
 		return model.Report{}, err
 	}
 	log := o.Log

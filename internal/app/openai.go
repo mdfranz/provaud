@@ -67,6 +67,10 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		}
 	}
 
+	if err := checkExpectedOrg(t, org.ID); err != nil {
+		return model.Report{}, err
+	}
+
 	projects, err := c.Projects(ctx)
 	if err != nil {
 		return model.Report{}, err

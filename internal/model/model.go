@@ -263,3 +263,17 @@ type Report struct {
 	Posture       *Posture       `json:"posture,omitempty"`
 	Usage         *UsageWindow   `json:"usage_window,omitempty"`
 }
+
+// TargetResult is the outcome of auditing one target in a multi-target run.
+type TargetResult struct {
+	Target   string  `json:"target"`
+	Provider string  `json:"provider"`
+	Report   *Report `json:"report,omitempty"`
+	Error    string  `json:"error,omitempty"`
+}
+
+// MultiReport is the result of auditing multiple targets in one run.
+type MultiReport struct {
+	GeneratedAt time.Time      `json:"generated_at"`
+	Targets     []TargetResult `json:"targets"`
+}

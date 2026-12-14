@@ -18,6 +18,7 @@ const Key = "sk-ant-admin01-EXAMPLE"
 
 // Server is the fake. Set its fields before making requests.
 type Server struct {
+	APIKey     string
 	OrgID      string
 	Compliance string // state type
 	// Keys are listed in order, PageSize at a time; each needs an "id".
@@ -74,23 +75,31 @@ func (s *Server) Requests() []string {
 	return append([]string(nil), s.requests...)
 }
 
+func (s *Server) expectedKey() string {
+	if s.APIKey != "" {
+		return s.APIKey
+	}
+	return Key
+}
+
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests = append(s.requests, r.Method+" "+r.URL.RequestURI())
 
+	want := s.expectedKey()
 	switch {
-	case r.Method != http.MethodGet || r.Header.Get("x-api-key") != Key || r.Header.Get("Authorization") != "":
-		fail(w, http.StatusUnauthorized)
+	case r.Method != http.MethodGet || r.Header.Get("x-api-key") != want || r.Header.Get("Authorization") != "":
+		s.fail(w, http.StatusUnauthorized)
 		return
 	case r.Header.Get("anthropic-version") == "":
-		fail(w, http.StatusBadRequest)
+		s.fail(w, http.StatusBadRequest)
 		return
 	}
 	if queue := s.Fail[r.URL.Path]; len(queue) > 0 {
 		s.Fail[r.URL.Path] = queue[1:]
-		fail(w, queue[0])
+		s.fail(w, queue[0])
 		return
 	}
 	switch r.URL.Path {
@@ -123,7 +132,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		fail(w, http.StatusNotFound)
+		s.fail(w, http.StatusNotFound)
 	}
 }
 
@@ -194,7 +203,7 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request, rows []map[st
 	if err1 != nil || err2 != nil || !start.Before(end) || end.Sub(start) > 31*24*time.Hour ||
 		q.Get("group_by[]") != "api_key_id" || q.Get("time_bucket_width") != "1d" ||
 		r.Header.Get("anthropic-beta") == "" {
-		fail(w, http.StatusBadRequest)
+		s.fail(w, http.StatusBadRequest)
 		return
 	}
 	in := []map[string]any{}
@@ -221,7 +230,7 @@ func reply(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v) // a failed write surfaces in the client
 }
 
-func fail(w http.ResponseWriter, status int) {
+func (s *Server) fail(w http.ResponseWriter, status int) {
 	w.WriteHeader(status)
-	reply(w, map[string]any{"type": "error", "error": map[string]any{"type": "error", "message": "example failure for " + Key}})
+	reply(w, map[string]any{"type": "error", "error": map[string]any{"type": "error", "message": "example failure for " + s.expectedKey()}})
 }

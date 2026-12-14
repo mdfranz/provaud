@@ -65,6 +65,9 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 			log.Warn("update target org id failed", "error", err.Error())
 		}
 	}
+	if err := checkExpectedOrg(t, org.ID); err != nil {
+		return model.Report{}, err
+	}
 	posture, err := anthropicPosture(ctx, c)
 	if err != nil {
 		return model.Report{}, err
