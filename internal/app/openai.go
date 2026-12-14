@@ -157,6 +157,7 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		Target: t.Name, Provider: t.Provider, OrgID: org.ID, GeneratedAt: at, Thresholds: th,
 		Coverage:   model.Coverage{Gaps: gaps, WorkspaceIDs: projectIDs},
 		Keys:       audit(keys, openAIChecker(admins), th, at),
+		Containers: openai.Containers(meta, projects),
 		Principals: principals,
 		Posture: &model.Posture{
 			CredentialType: "admin_key",

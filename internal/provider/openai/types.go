@@ -8,9 +8,11 @@ type Organization struct {
 
 // Project contains API keys.
 type Project struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	CreatedAt  int64  `json:"created_at"`  // Unix seconds
+	ArchivedAt *int64 `json:"archived_at"` // Unix seconds; nil unless archived
 }
 
 // Principal is a user or service account.

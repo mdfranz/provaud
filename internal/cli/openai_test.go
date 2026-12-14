@@ -434,3 +434,67 @@ func TestOpenAIDepartedOwners(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAIContainers(t *testing.T) {
+	s := testopenai.New(t)
+	created := openAINow.AddDate(0, -2, 0).Unix()
+	archivedAt := openAINow.AddDate(0, -1, 0).Unix()
+	s.Projects = []map[string]any{
+		{"id": "proj_EXAMPLE_A", "name": "example-a", "status": "active", "created_at": created, "archived_at": nil},
+		{"id": "proj_EXAMPLE_EMPTY", "name": "example-empty", "status": "active", "created_at": created, "archived_at": nil},
+		{"id": "proj_EXAMPLE_OLD", "name": "example-old", "status": "archived", "created_at": created, "archived_at": archivedAt},
+	}
+	s.ProjectKeys["proj_EXAMPLE_A"] = []map[string]any{projectKey("key_EXAMPLE_1", nil), projectKey("key_EXAMPLE_2", nil)}
+
+	report := readReport(t, runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json"))
+	if len(report.Containers) != 3 {
+		t.Fatalf("containers: %+v", report.Containers)
+	}
+	byID := map[string]model.Container{}
+	for _, c := range report.Containers {
+		if c.IsDefault || c.OrgID != "org-EXAMPLE" || c.CreatedAt == nil || c.CreatedAt.Unix() != created {
+			t.Errorf("container %s: %+v", c.ID, c)
+		}
+		byID[c.ID] = c
+	}
+	if c := byID["proj_EXAMPLE_OLD"]; c.ArchivedAt == nil || c.ArchivedAt.Unix() != archivedAt || c.Name != "example-old" {
+		t.Errorf("archived project: %+v", c)
+	}
+	if byID["proj_EXAMPLE_A"].ArchivedAt != nil || byID["proj_EXAMPLE_EMPTY"].ArchivedAt != nil {
+		t.Errorf("active projects marked archived: %+v", report.Containers)
+	}
+
+	s.PageSize = 100
+	before := len(s.Requests())
+	text := runOpenAI(t, s, t.TempDir(), testopenai.Key)
+	projectLists := 0
+	for _, req := range s.Requests()[before:] {
+		if strings.HasPrefix(req, "GET /v1/organization/projects?") {
+			projectLists++
+		}
+	}
+	if projectLists != 1 {
+		t.Errorf("listed projects %d times in one run, want 1", projectLists)
+	}
+	lines := strings.Split(text.out, "\n")
+	row := func(name string) string {
+		for _, l := range lines {
+			if f := strings.Fields(l); len(f) > 0 && f[0] == name {
+				return strings.Join(f, " ")
+			}
+		}
+		return ""
+	}
+	if !strings.Contains(text.out, "Projects (3):") {
+		t.Errorf("no project list:\n%s", text.out)
+	}
+	for name, want := range map[string]string{
+		"example-a":     "example-a active 2",
+		"example-empty": "example-empty active 0",
+		"example-old":   "example-old archived not listed",
+	} {
+		if got := row(name); got != want {
+			t.Errorf("project row %q, want %q:\n%s", got, want, text.out)
+		}
+	}
+}
