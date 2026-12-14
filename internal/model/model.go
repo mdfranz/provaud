@@ -197,6 +197,8 @@ type Container struct {
 	// Archived is set by providers that report archival as a status, which
 	// may come without a time.
 	Archived bool `json:"archived,omitempty"`
+	// Settings are posture flags the provider reports for the container.
+	Settings map[string]bool `json:"settings,omitempty"`
 }
 
 // Principal is a normalized organization user or service account.
@@ -211,6 +213,10 @@ type Principal struct {
 	Role     string     `json:"role,omitempty"`
 	Status   string     `json:"status,omitempty"`
 	AddedAt  *time.Time `json:"added_at,omitempty"`
+	// ContainerID is set when the principal belongs to one workspace.
+	ContainerID string `json:"container_id,omitempty"`
+	// KeyCount is how many listed keys this principal created; nil when unknown.
+	KeyCount *int `json:"key_count,omitempty"`
 }
 
 // Invite is a normalized pending, accepted, or expired organization invitation.

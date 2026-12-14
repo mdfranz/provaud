@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,21 +27,25 @@ Audits provider API keys. Read-only.
   anthropic    needs ANTHROPIC_ADMIN_KEY (a Console Admin key)
   openai       needs OPENAI_ADMIN_KEY (an Admin API key)
 
-  --config FILE      path to JSON config file (default: $XDG_CONFIG_HOME/provaud/config.json)
-  --stale-days N     flag keys idle for more than N days (default 30)
-  --max-age-days N   flag keys created more than N days ago (default 90)
-  --expiry-days N    flag keys expiring within N days (default 14)
-  --state-dir DIR    store snapshots and the request database under DIR
-                     (default: XDG state directory)
-  --json             print the full report as JSON
+  --config FILE              path to JSON config file (default: $XDG_CONFIG_HOME/provaud/config.json)
+  --stale-days N             flag keys idle for more than N days (default 30)
+  --max-age-days N           flag keys created more than N days ago (default 90)
+  --expiry-days N            flag keys expiring within N days (default 14)
+  --usage-lookback-days N|max
+                             days of Anthropic usage history to read, or "max"
+                             (default: at least 90, covering --stale-days)
+  --state-dir DIR            store snapshots and the request database under DIR
+                             (default: XDG state directory)
+  --json                     print the full report as JSON
 `
 
 type options struct {
-	selector   string
-	configPath string
-	thresholds model.Thresholds
-	stateDir   string
-	json       bool
+	selector      string
+	configPath    string
+	thresholds    model.Thresholds
+	usageLookback int
+	stateDir      string
+	json          bool
 }
 
 func parse(args []string) (options, error) {
@@ -62,6 +67,8 @@ func parse(args []string) (options, error) {
 	fs.IntVar(&o.thresholds.StaleDays, "stale-days", 30, "")
 	fs.IntVar(&o.thresholds.MaxAgeDays, "max-age-days", 90, "")
 	fs.IntVar(&o.thresholds.ExpiryDays, "expiry-days", 14, "")
+	var usageLookbackStr string
+	fs.StringVar(&usageLookbackStr, "usage-lookback-days", "", "")
 	fs.StringVar(&o.stateDir, "state-dir", "", "")
 	fs.BoolVar(&o.json, "json", false, "")
 	if err := fs.Parse(rest); err != nil {
@@ -76,6 +83,24 @@ func parse(args []string) (options, error) {
 	for _, n := range []int{o.thresholds.StaleDays, o.thresholds.MaxAgeDays, o.thresholds.ExpiryDays} {
 		if n < 0 || n > 36500 {
 			return o, errors.New("day thresholds must be between 0 and 36500")
+		}
+	}
+	if usageLookbackStr != "" {
+		if strings.EqualFold(usageLookbackStr, "max") {
+			o.usageLookback = app.UsageLookbackMax
+		} else {
+			n, err := strconv.Atoi(usageLookbackStr)
+			if err != nil {
+				return o, fmt.Errorf("invalid --usage-lookback-days %q: expected a positive integer or \"max\"", usageLookbackStr)
+			}
+			if n <= 0 || n > 36500 {
+				return o, errors.New("--usage-lookback-days must be between 1 and 36500, or \"max\"")
+			}
+			minNeeded := app.UsageLookbackMin(o.thresholds.StaleDays)
+			if n < minNeeded {
+				return o, fmt.Errorf("--usage-lookback-days (%d) must be at least %d (--stale-days + 3 to cover analytics lag), or \"max\"", n, minNeeded)
+			}
+			o.usageLookback = n
 		}
 	}
 	return o, nil
@@ -149,6 +174,9 @@ func runAudit(ctx context.Context, opts options, targets []config.Target, multi 
 
 	o := env.App
 	o.Getenv, o.Log, o.RunID = env.Getenv, log, runID
+	if opts.usageLookback != 0 {
+		o.UsageLookbackDays = opts.usageLookback
+	}
 	o.StateDir, err = config.StateDir(opts.stateDir, env.Getenv)
 	if err != nil {
 		return err

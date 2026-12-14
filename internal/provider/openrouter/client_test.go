@@ -211,3 +211,74 @@ func TestTimeoutAndCancel(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestWorkspaceMembers(t *testing.T) {
+	s := testrouter.New(t)
+	s.Members["ws-a"] = []testrouter.Member{{UserID: "user-a", Role: "admin"}}
+	m, err := client(s.URL, nil).WorkspaceMembers(context.Background(), "ws-a")
+	if err != nil || len(m) != 1 || m[0].UserID != "user-a" || m[0].Role != "admin" || m[0].CreatedAt == nil {
+		t.Fatalf("got %+v, %v", m, err)
+	}
+}
+
+// A list shorter than its own total_count must not be taken as complete.
+func TestWorkspaceMembersTruncated(t *testing.T) {
+	s := testrouter.New(t)
+	s.Failures["/workspaces/ws-a/members"] = []testrouter.Failure{{Status: 200, Body: `{"data":[{"user_id":"user-a","role":"admin"}],"total_count":2}`}}
+	if _, err := client(s.URL, nil).WorkspaceMembers(context.Background(), "ws-a"); err == nil {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWorkspaceSettingsAndBudgets(t *testing.T) {
+	s := testrouter.New(t)
+	s.Budgets["ws-a"] = 2
+	s.Settings = map[string]map[string]any{"ws-a": {"include_byok_in_budgets": true}}
+	c := client(s.URL, nil)
+	d, err := c.Workspace(context.Background(), "ws-a")
+	if err != nil || d.ID != "ws-a" || !d.IncludeBYOKInBudgets || d.DefaultGuardrailID != nil {
+		t.Fatalf("got %+v, %v", d, err)
+	}
+	b, err := c.WorkspaceBudgets(context.Background(), "ws-a")
+	if err != nil || b != 2 {
+		t.Fatalf("got %+v, %v", b, err)
+	}
+}
+
+func TestMembersPaginate(t *testing.T) {
+	s := testrouter.New(t)
+	s.PageSize = 2
+	for _, id := range []string{"u1", "u2", "u3", "u4", "u5"} {
+		s.Members["ws-a"] = append(s.Members["ws-a"], testrouter.Member{UserID: id, Role: "member"})
+		s.OrgMembers = append(s.OrgMembers, testrouter.OrgMember{ID: id, Email: id + "@example.com"})
+	}
+	c := client(s.URL, nil)
+	ws, err := c.WorkspaceMembers(context.Background(), "ws-a")
+	if err != nil || len(ws) != 5 {
+		t.Fatalf("workspace: %d, %v", len(ws), err)
+	}
+	org, err := c.OrgMembers(context.Background())
+	if err != nil || len(org) != 5 {
+		t.Fatalf("organization: %d, %v", len(org), err)
+	}
+}
+
+func TestMalformedWorkspaceResponses(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, path, body string
+		call             func(*Client) error
+	}{
+		{"workspace without data", "/workspaces/ws-a", `{}`, func(c *Client) error { _, err := c.Workspace(ctx, "ws-a"); return err }},
+		{"workspace without id", "/workspaces/ws-a", `{"data":{}}`, func(c *Client) error { _, err := c.Workspace(ctx, "ws-a"); return err }},
+		{"budgets without data", "/workspaces/ws-a/budgets", `{}`, func(c *Client) error { _, err := c.WorkspaceBudgets(ctx, "ws-a"); return err }},
+		{"members without count", "/workspaces/ws-a/members", `{"data":[]}`, func(c *Client) error { _, err := c.WorkspaceMembers(ctx, "ws-a"); return err }},
+		{"member without user_id", "/workspaces/ws-a/members", `{"data":[{"role":"member"}],"total_count":1}`, func(c *Client) error { _, err := c.WorkspaceMembers(ctx, "ws-a"); return err }},
+	} {
+		s := testrouter.New(t)
+		s.Failures[tc.path] = []testrouter.Failure{{Status: 200, Body: tc.body}}
+		if err := tc.call(client(s.URL, nil)); err == nil {
+			t.Errorf("%s: no error", tc.name)
+		}
+	}
+}
