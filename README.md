@@ -2,6 +2,24 @@
 
 A read-only audit of LLM provider API keys. It flags risky keys and, with `--state`, reports what changed since the last run. OpenRouter, Anthropic and OpenAI are supported.
 
+## Read-only, and every request is logged
+
+**`provaud` only reads.** The HTTP client shared by all providers refuses every method but `GET` before it reaches the network, and does not follow redirects. This limits what `provaud` does, not what your key can do: an Anthropic Admin key can write, so keep audit keys short-lived.
+
+**Every provider API request is logged**, one line per attempt, retries and failures included, so you can check what was called. The log is written on every run, with or without `--state`, to `~/.local/state/provaud/provaud.log` (or under `$XDG_STATE_HOME`; `PROVAUD_LOG_PATH` overrides it):
+
+```json
+{"time":"2026-01-01T12:00:00Z","level":"INFO","msg":"provider request","run_id":"0000000000000000","target":"anthropic","provider":"anthropic","method":"GET","host":"api.anthropic.com","path":"/v1/organizations/api_keys","params":"limit=1000","duration_ms":100,"status_code":200}
+```
+
+A line has the method, host, path, query string, duration and status or error, never headers, credentials or bodies. Query strings can contain account identifiers, so do not share the log as is. Successful requests are logged at `info`, the default: setting `PROVAUD_LOG_LEVEL` to `warn` or `error` hides them.
+
+```bash
+jq -r 'select(.method) | [.time, .method, .host, .path, .status_code] | @tsv' ~/.local/state/provaud/provaud.log
+```
+
+With `--state`, requests are also recorded in `provaud.db`.
+
 ## Quick start
 
 Needs Go 1.26.12 or later (older versions download it automatically), a C compiler (the SQLite driver uses cgo, so `CGO_ENABLED=0` builds cannot run an audit) and a management or admin key for each provider you audit.
