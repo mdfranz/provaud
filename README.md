@@ -69,7 +69,9 @@ Reports contain key names, IDs, masked hints, and the names and emails of people
 ## Development
 
 ```bash
-go build ./... && go vet ./... && go test ./... && gofmt -l .
+make          # list targets
+make check    # gofmt, go vet, go test
+make install  # to ~/.local/bin
 ```
 
 CI also runs the race detector, a linter and a vulnerability scan. See [PLAN.md](PLAN.md) for the design and [CLAUDE.md](CLAUDE.md) for the working rules.
