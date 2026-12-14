@@ -215,7 +215,7 @@ func TestNoKeys(t *testing.T) {
 
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{
-		{}, {"audit", "openai"}, {"audit", "openrouter", "extra"},
+		{}, {"audit", "doubleword"}, {"audit", "openrouter", "extra"},
 		{"audit", "openrouter", "--stale-days=-1"}, {"audit", "openrouter", "--nope"},
 	} {
 		var out, errOut bytes.Buffer

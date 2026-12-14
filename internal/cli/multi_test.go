@@ -14,8 +14,10 @@ import (
 	"github.com/mdfranz/provaud/internal/config"
 	"github.com/mdfranz/provaud/internal/model"
 	"github.com/mdfranz/provaud/internal/provider/anthropic"
+	"github.com/mdfranz/provaud/internal/provider/openai"
 	"github.com/mdfranz/provaud/internal/provider/openrouter"
 	"github.com/mdfranz/provaud/internal/testanthropic"
+	"github.com/mdfranz/provaud/internal/testopenai"
 	"github.com/mdfranz/provaud/internal/testrouter"
 )
 
@@ -358,5 +360,30 @@ func TestExpectOrgIDMismatchAndIndependentFailure(t *testing.T) {
 	orRes := runCLI(t, []string{"audit", "openrouter-expect", "--config", orCfg}, env, opts)
 	if orRes.code != 1 || !strings.Contains(orRes.errOut, "does not report an organization ID") {
 		t.Errorf("expected openrouter expect_org_id error, got %+v", orRes)
+	}
+}
+
+func TestMultiTargetOpenAI(t *testing.T) {
+	s := testopenai.New(t)
+	opts := app.Options{OpenAI: openai.Options{BaseURL: s.URL}}
+	env := map[string]string{
+		"OPENAI_ADMIN_KEY": testopenai.Key, "XDG_STATE_HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir(),
+	}
+	all := runCLI(t, []string{"audit"}, env, opts)
+	if all.code != 0 || !strings.Contains(all.out, "=== openai (openai), org org-EXAMPLE ===") {
+		t.Errorf("implicit target: %+v", all)
+	}
+
+	cfg := writeTempConfig(t, t.TempDir(), "config.json", `{"targets": [{
+  "name": "openai-prod", "provider": "openai", "expect_org_id": "org-OTHER",
+  "credentials": { "admin": "env://OPENAI_ADMIN_KEY" }
+}]}`)
+	before := len(s.Requests())
+	r := runCLI(t, []string{"audit", "openai-prod", "--config", cfg}, env, opts)
+	if r.code != 1 || !strings.Contains(r.errOut, `expected "org-OTHER"`) {
+		t.Errorf("organization mismatch: %+v", r)
+	}
+	if got := s.Requests()[before:]; len(got) != 1 {
+		t.Errorf("listed an unexpected organization: %v", got)
 	}
 }

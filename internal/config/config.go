@@ -20,6 +20,7 @@ import (
 const (
 	OpenRouterKeyVar = "OPENROUTER_MANAGEMENT_KEY"
 	AnthropicKeyVar  = "ANTHROPIC_ADMIN_KEY"
+	OpenAIKeyVar     = "OPENAI_ADMIN_KEY"
 )
 
 // ErrUnknownTarget indicates a requested target or provider selector did not match.
@@ -80,6 +81,15 @@ func Anthropic() Target {
 		Name:        "anthropic",
 		Provider:    "anthropic",
 		Credentials: map[string]string{"admin": "env://" + AnthropicKeyVar},
+	}
+}
+
+// OpenAI returns the implicit OpenAI target.
+func OpenAI() Target {
+	return Target{
+		Name:        "openai",
+		Provider:    "openai",
+		Credentials: map[string]string{"admin": "env://" + OpenAIKeyVar},
 	}
 }
 
@@ -155,6 +165,9 @@ func ImplicitTargets(getenv func(string) string) []Target {
 	if strings.TrimSpace(getenv(AnthropicKeyVar)) != "" {
 		targets = append(targets, Anthropic())
 	}
+	if strings.TrimSpace(getenv(OpenAIKeyVar)) != "" {
+		targets = append(targets, OpenAI())
+	}
 	if strings.TrimSpace(getenv(OpenRouterKeyVar)) != "" {
 		targets = append(targets, OpenRouter())
 	}
@@ -188,7 +201,7 @@ func LoadOrImplicit(explicitPath string, getenv func(string) string) ([]Target, 
 func Select(targets []Target, fromConfig bool, selector string) ([]Target, error) {
 	if selector == "" {
 		if len(targets) == 0 {
-			return nil, errors.New("no targets configured: set OPENROUTER_MANAGEMENT_KEY or ANTHROPIC_ADMIN_KEY, or pass --config")
+			return nil, errors.New("no targets configured: set OPENROUTER_MANAGEMENT_KEY, ANTHROPIC_ADMIN_KEY or OPENAI_ADMIN_KEY, or pass --config")
 		}
 		return targets, nil
 	}
@@ -214,6 +227,8 @@ func Select(targets []Target, fromConfig bool, selector string) ([]Target, error
 		return []Target{OpenRouter()}, nil
 	case "anthropic":
 		return []Target{Anthropic()}, nil
+	case "openai":
+		return []Target{OpenAI()}, nil
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrUnknownTarget, selector)
 	}

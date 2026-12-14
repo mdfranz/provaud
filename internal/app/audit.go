@@ -33,6 +33,8 @@ func AuditTarget(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		return AuditOpenRouter(ctx, t, th, o)
 	case "anthropic":
 		return AuditAnthropic(ctx, t, th, o)
+	case "openai":
+		return AuditOpenAI(ctx, t, th, o)
 	default:
 		return model.Report{}, fmt.Errorf("target %s: unsupported provider %q", t.Name, t.Provider)
 	}

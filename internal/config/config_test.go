@@ -94,7 +94,7 @@ func TestLoadOrImplicitAndSelect(t *testing.T) {
 	if err != nil || fromCfg || len(targets) != 2 {
 		t.Fatalf("implicit: targets=%v fromCfg=%v err=%v", targets, fromCfg, err)
 	}
-	if _, err := Select(targets, fromCfg, "openai"); !errors.Is(err, ErrUnknownTarget) {
+	if _, err := Select(targets, fromCfg, "doubleword"); !errors.Is(err, ErrUnknownTarget) {
 		t.Errorf("expected ErrUnknownTarget, got %v", err)
 	}
 

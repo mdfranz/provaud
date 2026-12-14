@@ -24,6 +24,7 @@ Audits provider API keys. Read-only.
 
   openrouter   needs OPENROUTER_MANAGEMENT_KEY
   anthropic    needs ANTHROPIC_ADMIN_KEY (a Console Admin key)
+  openai       needs OPENAI_ADMIN_KEY (an Admin API key)
 
   --config FILE      path to JSON config file (default: $XDG_CONFIG_HOME/provaud/config.json)
   --stale-days N     flag keys idle for more than N days (default 30)
