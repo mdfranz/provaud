@@ -64,7 +64,7 @@ The Anthropic and OpenAI reports also have posture findings about the audit key,
 - OpenAI audit logs and spend limits are not read yet. Members and service accounts are read only to name key owners (the `principals` list in `--json`), not checked. Keys whose owner or redacted value OpenAI no longer retains are not listed.
 - Keys created and deleted between two runs are missed.
 
-Reports contain key names, IDs and masked hints. Do not paste them into issues or pull requests.
+Reports contain key names, IDs, masked hints, and the names and emails of people. Do not paste them into issues or pull requests.
 
 ## Development
 

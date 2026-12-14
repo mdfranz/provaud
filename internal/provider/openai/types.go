@@ -44,6 +44,7 @@ type ProjectKey struct {
 type AdminKeyOwner struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // AdminKey is an entry in the Admin API key list. The list also returns

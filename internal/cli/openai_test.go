@@ -412,3 +412,25 @@ func TestOpenAIOwnerNamesInline(t *testing.T) {
 		}
 	}
 }
+
+// An owner missing from the user list is still named by what a key list says.
+func TestOpenAIDepartedOwners(t *testing.T) {
+	s := testopenai.New(t)
+	s.Projects = []map[string]any{{"id": "proj_EXAMPLE", "name": "example-project", "status": "active"}}
+	s.AdminKeys = []map[string]any{adminKey("key_EXAMPLE_ADMIN", map[string]any{
+		"owner": map[string]any{"type": "user", "id": "user-EXAMPLE-GONE", "name": "Gone Person"},
+	})}
+	s.ProjectKeys["proj_EXAMPLE"] = []map[string]any{projectKey("key_EXAMPLE_MAIL", map[string]any{
+		"owner": map[string]any{"type": "user", "user": map[string]any{"id": "user-EXAMPLE-MAIL", "email": "mail@example.com"}},
+	})}
+	report := readReport(t, runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json"))
+	for id, want := range map[string][2]string{
+		"key_EXAMPLE_ADMIN": {"Gone Person", ""},
+		"key_EXAMPLE_MAIL":  {"", "mail@example.com"},
+	} {
+		p, ok := ownerOf(report, id)
+		if got := [2]string{p.Name, p.Email}; !ok || got != want || p.Status != "former" {
+			t.Errorf("%s: owner %+v, want %v", id, p, want)
+		}
+	}
+}

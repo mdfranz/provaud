@@ -120,6 +120,12 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		if listed[k.ID] {
 			continue
 		}
+		// A project listing is preferred: it also gives the email.
+		if o := k.Owner; o != nil && o.ID != "" && o.Name != "" {
+			if _, ok := inline[o.ID]; !ok {
+				inline[o.ID] = model.Principal{ID: o.ID, Type: o.Type, Name: o.Name}
+			}
+		}
 		n := normalizeAdminKey(t, org.ID, k, at)
 		switch {
 		case n.Class != classAdmin:

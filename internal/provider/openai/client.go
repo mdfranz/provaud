@@ -95,7 +95,7 @@ func (c *Client) AdminKeys(ctx context.Context) ([]AdminKey, error) {
 		k := &all[i]
 		k.ID, k.Name, k.RedactedValue = provider.Clean(k.ID), provider.Clean(k.Name), provider.Clean(k.RedactedValue)
 		if o := k.Owner; o != nil {
-			o.Type, o.ID = provider.Clean(o.Type), provider.Clean(o.ID)
+			o.Type, o.ID, o.Name = provider.Clean(o.Type), provider.Clean(o.ID), provider.Clean(o.Name)
 		}
 	}
 	return all, err

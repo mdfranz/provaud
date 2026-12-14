@@ -26,7 +26,7 @@ func inlineOwner(k openai.ProjectKey) (model.Principal, bool) {
 		return model.Principal{}, false
 	}
 	for _, p := range []*openai.Principal{o.User, o.ServiceAccount} {
-		if p != nil && p.ID != "" && p.Name != "" {
+		if p != nil && p.ID != "" && (p.Name != "" || p.Email != "") {
 			return model.Principal{ID: p.ID, Type: o.Type, Name: p.Name, Email: p.Email}, true
 		}
 	}
