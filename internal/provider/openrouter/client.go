@@ -3,6 +3,7 @@ package openrouter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -107,6 +108,67 @@ func (c *Client) Keys(ctx context.Context, workspaceID string) ([]Key, error) {
 		cleanKey(&all[i])
 	}
 	return all, nil
+}
+
+// WorkspaceMembers lists a workspace's members. An ID of "default" names the
+// credential's default workspace. A list that does not match its own
+// total_count is an error, so a truncated list is never reported as complete.
+func (c *Client) WorkspaceMembers(ctx context.Context, workspaceID string) ([]Member, error) {
+	var page struct {
+		Data       *[]Member `json:"data"`
+		TotalCount *int      `json:"total_count"`
+	}
+	if err := c.http.Get(ctx, "/workspaces/"+url.PathEscape(workspaceID)+"/members", nil, &page); err != nil {
+		return nil, err
+	}
+	if page.Data == nil || page.TotalCount == nil {
+		return nil, errors.New("openrouter: members response has no data or total_count field")
+	}
+	if len(*page.Data) != *page.TotalCount {
+		return nil, fmt.Errorf("openrouter: got %d of %d workspace members", len(*page.Data), *page.TotalCount)
+	}
+	members := *page.Data
+	for i := range members {
+		m := &members[i]
+		m.ID, m.UserID, m.Role, m.WorkspaceID = clean(m.ID), clean(m.UserID), clean(m.Role), clean(m.WorkspaceID)
+		if m.UserID == "" {
+			return nil, errors.New("openrouter: workspace member has no user_id")
+		}
+	}
+	return members, nil
+}
+
+// Workspace reads one workspace's settings. An ID of "default" names the
+// credential's default workspace.
+func (c *Client) Workspace(ctx context.Context, workspaceID string) (WorkspaceDetail, error) {
+	var resp struct {
+		Data *WorkspaceDetail `json:"data"`
+	}
+	if err := c.http.Get(ctx, "/workspaces/"+url.PathEscape(workspaceID), nil, &resp); err != nil {
+		return WorkspaceDetail{}, err
+	}
+	if resp.Data == nil {
+		return WorkspaceDetail{}, errors.New("openrouter: workspace response has no data field")
+	}
+	d := *resp.Data
+	d.ID, d.Name = clean(d.ID), clean(d.Name)
+	cleanPtr(d.DefaultGuardrailID)
+	return d, nil
+}
+
+// WorkspaceBudgets counts a workspace's budgets.
+func (c *Client) WorkspaceBudgets(ctx context.Context, workspaceID string) (Budgets, error) {
+	var resp struct {
+		Data                 *[]json.RawMessage `json:"data"`
+		IncludeBYOKInBudgets bool               `json:"include_byok_in_budgets"`
+	}
+	if err := c.http.Get(ctx, "/workspaces/"+url.PathEscape(workspaceID)+"/budgets", nil, &resp); err != nil {
+		return Budgets{}, err
+	}
+	if resp.Data == nil {
+		return Budgets{}, errors.New("openrouter: budgets response has no data field")
+	}
+	return Budgets{Count: len(*resp.Data), IncludeBYOKInBudgets: resp.IncludeBYOKInBudgets}, nil
 }
 
 // paginate reads by offset. Each request after the first starts one item early:

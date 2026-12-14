@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -186,6 +187,17 @@ func writeText(w io.Writer, r model.Report) error {
 	if r.Changes != nil {
 		if err := writeChanges(&b, *r.Changes); err != nil {
 			return err
+		}
+	}
+
+	if r.Provider == "openrouter" && len(r.Principals) > 0 {
+		b.WriteString("\nWorkspace members:\n")
+		for _, p := range r.Principals {
+			keys := "?"
+			if p.KeyCount != nil {
+				keys = strconv.Itoa(*p.KeyCount)
+			}
+			fmt.Fprintf(&b, "  %s  %-8s %s keys  %s\n", sanitize.Text(p.ID, nameWidth), sanitize.Text(p.Role, 12), keys, sanitize.Text(p.ContainerID, nameWidth))
 		}
 	}
 

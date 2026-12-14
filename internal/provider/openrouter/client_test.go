@@ -211,3 +211,36 @@ func TestTimeoutAndCancel(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestWorkspaceMembers(t *testing.T) {
+	s := testrouter.New(t)
+	s.Members["ws-a"] = []testrouter.Member{{UserID: "user-a", Role: "admin"}}
+	m, err := client(s.URL, nil).WorkspaceMembers(context.Background(), "ws-a")
+	if err != nil || len(m) != 1 || m[0].UserID != "user-a" || m[0].Role != "admin" || m[0].CreatedAt == nil {
+		t.Fatalf("got %+v, %v", m, err)
+	}
+}
+
+// A list shorter than its own total_count must not be taken as complete.
+func TestWorkspaceMembersTruncated(t *testing.T) {
+	s := testrouter.New(t)
+	s.Failures["/workspaces/ws-a/members"] = []testrouter.Failure{{Status: 200, Body: `{"data":[{"user_id":"user-a","role":"admin"}],"total_count":2}`}}
+	if _, err := client(s.URL, nil).WorkspaceMembers(context.Background(), "ws-a"); err == nil || !strings.Contains(err.Error(), "1 of 2") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWorkspaceSettingsAndBudgets(t *testing.T) {
+	s := testrouter.New(t)
+	s.Budgets["ws-a"] = 2
+	s.Settings = map[string]map[string]any{"ws-a": {"include_byok_in_budgets": true}}
+	c := client(s.URL, nil)
+	d, err := c.Workspace(context.Background(), "ws-a")
+	if err != nil || d.ID != "ws-a" || !d.IncludeBYOKInBudgets || d.DefaultGuardrailID != nil {
+		t.Fatalf("got %+v, %v", d, err)
+	}
+	b, err := c.WorkspaceBudgets(context.Background(), "ws-a")
+	if err != nil || b.Count != 2 {
+		t.Fatalf("got %+v, %v", b, err)
+	}
+}

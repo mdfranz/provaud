@@ -128,9 +128,25 @@ func AuditOpenRouter(ctx context.Context, t config.Target, th model.Thresholds, 
 		coverage.WorkspaceIDs = append(coverage.WorkspaceIDs, id)
 	}
 	slices.Sort(coverage.WorkspaceIDs)
+	normalized := normalize(t, ws, all, at)
+	orgData, err := collectOpenRouterOrg(ctx, c, t, coverage.WorkspaceIDs, normalized)
+	if err != nil {
+		return model.Report{}, err
+	}
+	coverage.Gaps = append(slices.Clone(coverage.Gaps), orgData.gaps...)
+	// A key-less workspace is still covered once its settings could be read.
+	for _, id := range orgData.workspaceIDs {
+		if !slices.Contains(coverage.WorkspaceIDs, id) {
+			coverage.WorkspaceIDs = append(coverage.WorkspaceIDs, id)
+		}
+	}
+	slices.Sort(coverage.WorkspaceIDs)
 	report := model.Report{
 		Target: t.Name, Provider: t.Provider, GeneratedAt: at, Thresholds: th, Coverage: coverage,
-		Keys: audit(normalize(t, ws, all, at), check, th, at),
+		Keys:        audit(normalized, check, th, at),
+		Containers:  orgData.containers,
+		Principals:  orgData.principals,
+		OrgFindings: orgData.findings,
 	}
 	if o.StateDir != "" {
 		report.Changes, err = snapshot(ctx, o.StateDir, report, key)

@@ -230,3 +230,92 @@ func TestUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceMembersAndSettings(t *testing.T) {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a"}
+	s.Keys["ws-a"] = []string{"k1", "k2"}
+	s.Fields = map[string]map[string]any{"k1": {"creator_user_id": "user-a"}, "k2": {"creator_user_id": "user-a"}}
+	s.Members = map[string][]testrouter.Member{"ws-a": {{UserID: "user-a", Role: "admin"}, {UserID: "user-b", Role: "member"}}}
+	s.Settings = map[string]map[string]any{"ws-a": {"is_observability_io_logging_enabled": true}}
+	r := run(t, s, testrouter.Key, "--json")
+	var got model.Report
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	if len(got.Principals) != 2 || got.Principals[0].ID != "user-a" || got.Principals[0].Role != "admin" ||
+		got.Principals[0].KeyCount == nil || *got.Principals[0].KeyCount != 2 ||
+		got.Principals[1].KeyCount == nil || *got.Principals[1].KeyCount != 0 {
+		t.Errorf("principals: %+v", got.Principals)
+	}
+	if len(got.Containers) != 1 || got.Containers[0].Settings["io_logging_enabled"] != true || got.Containers[0].Settings["has_default_guardrail"] {
+		t.Errorf("containers: %+v", got.Containers)
+	}
+	var budget bool
+	for _, f := range got.OrgFindings {
+		budget = budget || f.Check == "no-budget"
+	}
+	if !budget {
+		t.Errorf("no no-budget finding: %+v", got.OrgFindings)
+	}
+	text := run(t, s, testrouter.Key)
+	if !strings.Contains(text.out, "Workspace members:") || !strings.Contains(text.out, "user-a") {
+		t.Errorf("text report lacks members:\n%s", text.out)
+	}
+}
+
+func TestBudgetSetMeansNoFinding(t *testing.T) {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a"}
+	s.Keys["ws-a"] = []string{"k1"}
+	s.Budgets = map[string]int{"ws-a": 1}
+	r := run(t, s, testrouter.Key, "--json")
+	var got model.Report
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	if len(got.OrgFindings) != 0 {
+		t.Errorf("findings: %+v", got.OrgFindings)
+	}
+}
+
+// A workspace-scoped key that cannot read these endpoints still gets a report,
+// with each refusal stated as a gap.
+func TestWorkspaceEndpointsRefused(t *testing.T) {
+	s := testrouter.New(t)
+	s.WorkspaceScoped = true
+	s.Keys[""] = []string{"k1"}
+	s.Forbidden = map[string]bool{"/workspaces/ws-default": true, "/workspaces/ws-default/members": true, "/workspaces/ws-default/budgets": true}
+	r := run(t, s, testrouter.Key, "--json")
+	var got model.Report
+	if err := json.Unmarshal([]byte(r.out), &got); r.code != 0 || err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	gaps := strings.Join(got.Coverage.Gaps, "|")
+	for _, want := range []string{"workspace settings are unavailable", "workspace members are unavailable", "workspace budgets are unavailable"} {
+		if !strings.Contains(gaps, want) {
+			t.Errorf("gaps lack %q: %s", want, gaps)
+		}
+	}
+	if len(got.Principals) != 0 || len(got.OrgFindings) != 0 {
+		t.Errorf("unexpected data: %+v %+v", got.Principals, got.OrgFindings)
+	}
+}
+
+func TestExcessWorkspaceAdmins(t *testing.T) {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a"}
+	s.Keys["ws-a"] = []string{"k1"}
+	s.Budgets = map[string]int{"ws-a": 1}
+	for _, u := range []string{"u1", "u2", "u3", "u4"} {
+		s.Members["ws-a"] = append(s.Members["ws-a"], testrouter.Member{UserID: u, Role: "admin"})
+	}
+	r := run(t, s, testrouter.Key, "--json")
+	var got model.Report
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	if len(got.OrgFindings) != 1 || got.OrgFindings[0].Check != "excess-admins" {
+		t.Errorf("findings: %+v", got.OrgFindings)
+	}
+}
