@@ -124,7 +124,7 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		}
 		keys = append(keys, n)
 	}
-	owners, ownerGaps, err := openAIOwners(ctx, c, projects)
+	owners, ownerGaps, err := openAIOwners(ctx, c, projects, keys)
 	if err != nil {
 		return model.Report{}, err
 	}
@@ -195,11 +195,12 @@ func normalizeProjectKey(t config.Target, orgID string, p openai.Project, k open
 	}
 	if o := k.Owner; o != nil {
 		n.OwnerType = o.Type
-		switch {
-		case o.User != nil:
-			n.OwnerID = o.User.ID
-		case o.ServiceAccount != nil:
-			n.OwnerID = o.ServiceAccount.ID
+		// Project keys carry the owner's name, and a user's email, inline.
+		for _, p := range []*openai.Principal{o.User, o.ServiceAccount} {
+			if p != nil {
+				n.OwnerID, n.OwnerName, n.OwnerEmail = p.ID, p.Name, p.Email
+				break
+			}
 		}
 	}
 	// OpenAI reports expired keys as inactive; say why where it can be told.

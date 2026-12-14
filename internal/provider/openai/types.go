@@ -15,7 +15,9 @@ type Project struct {
 
 // Principal is a user or service account.
 type Principal struct {
-	ID string `json:"id"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
 }
 
 // ProjectKeyOwner wraps the principal that owns a project key.

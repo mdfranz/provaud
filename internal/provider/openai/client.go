@@ -79,7 +79,7 @@ func (c *Client) ProjectKeys(ctx context.Context, projectID string) ([]ProjectKe
 			o.Type = provider.Clean(o.Type)
 			for _, p := range []*Principal{o.User, o.ServiceAccount} {
 				if p != nil {
-					p.ID = provider.Clean(p.ID)
+					p.ID, p.Name, p.Email = provider.Clean(p.ID), provider.Clean(p.Name), provider.Clean(p.Email)
 				}
 			}
 		}
