@@ -82,6 +82,10 @@ func parse(args []string) (options, error) {
 		fs.IntVar(&o.thresholds.StaleDays, "stale-days", o.thresholds.StaleDays, "")
 		fs.IntVar(&o.thresholds.MaxAgeDays, "max-age-days", o.thresholds.MaxAgeDays, "")
 		fs.IntVar(&o.thresholds.ExpiryDays, "expiry-days", o.thresholds.ExpiryDays, "")
+	} else {
+		// list and get judge nothing as stale, so no threshold limits how short
+		// --usage-lookback-days may be.
+		o.thresholds.StaleDays = 0
 	}
 	var usageLookbackStr string
 	fs.StringVar(&usageLookbackStr, "usage-lookback-days", "", "")
@@ -113,6 +117,9 @@ func parse(args []string) (options, error) {
 			}
 			minNeeded := app.UsageLookbackMin(o.thresholds.StaleDays)
 			if n < minNeeded {
+				if o.command != cmdAudit {
+					return o, fmt.Errorf("--usage-lookback-days (%d) must be at least %d to cover analytics lag, or \"max\"", n, minNeeded)
+				}
 				return o, fmt.Errorf("--usage-lookback-days (%d) must be at least %d (--stale-days + 3 to cover analytics lag), or \"max\"", n, minNeeded)
 			}
 			o.usageLookback = n

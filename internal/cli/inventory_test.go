@@ -168,6 +168,40 @@ func TestGet(t *testing.T) {
 	}
 }
 
+func TestListUsersWorkspaceColumn(t *testing.T) {
+	e := newInventoryEnv(t)
+	for provider, want := range map[string]bool{"openrouter": true, "anthropic": false, "openai": false} {
+		r := e.run(t, "list", provider, "users")
+		if r.code != 0 || strings.Contains(r.out, "WORKSPACE") != want {
+			t.Errorf("%s: want WORKSPACE %v: %+v", provider, want, r)
+		}
+	}
+}
+
+func TestGetWithFailedTarget(t *testing.T) {
+	e := newInventoryEnv(t)
+	cfg := writeTempConfig(t, t.TempDir(), "config.json", `{"targets":[
+		{"name":"one","provider":"openrouter","credentials":{"management":"env://OPENROUTER_MANAGEMENT_KEY"}},
+		{"name":"two","provider":"openrouter","credentials":{"management":"env://MISSING"}}]}`)
+	r := e.run(t, "get", "openrouter", "key", "nope", "--config", cfg)
+	if r.code != 1 || !strings.Contains(r.errOut, "1 of 2 targets failed") || strings.Contains(r.errOut, "was found") ||
+		!strings.Contains(r.out, "ERROR (coverage gap)") || strings.Contains(r.out, "\n\nNot covered:") {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestInventoryShortUsageLookback(t *testing.T) {
+	e := newInventoryEnv(t)
+	if r := e.run(t, "list", "anthropic", "keys", "--usage-lookback-days", "7"); r.code != 0 {
+		t.Errorf("%+v", r)
+	}
+	r := e.run(t, "list", "anthropic", "keys", "--usage-lookback-days", "2")
+	msg, _, _ := strings.Cut(r.errOut, "\n")
+	if r.code != 2 || !strings.Contains(msg, "at least 3") || strings.Contains(msg, "--stale-days") {
+		t.Errorf("%+v", r)
+	}
+}
+
 func TestInventorySavesNoSnapshot(t *testing.T) {
 	e := newInventoryEnv(t)
 	state := t.TempDir()

@@ -79,7 +79,8 @@ type inventoryResult struct {
 }
 
 // writeInventory prints the result of list or get. For get it returns an error
-// when nothing matches or a name is ambiguous.
+// when a name is ambiguous, or when nothing matches and every target was
+// collected; the caller reports failed targets.
 func writeInventory(w io.Writer, opts options, targets []model.TargetResult) error {
 	results := make([]inventoryResult, len(targets))
 	for i, t := range targets {
@@ -116,7 +117,9 @@ func writeInventory(w io.Writer, opts options, targets []model.TargetResult) err
 	if _, err := w.Write(b.Bytes()); err != nil {
 		return err
 	}
-	if opts.command == cmdGet && found == 0 {
+	// A failed target may hold the item, so "not found" would be a guess.
+	failed := slices.ContainsFunc(results, func(r inventoryResult) bool { return r.Error != "" })
+	if opts.command == cmdGet && found == 0 && !failed {
 		return fmt.Errorf("no %s with ID or name %q was found", strings.TrimSuffix(string(opts.object), "s"), opts.query)
 	}
 	return nil
@@ -190,7 +193,11 @@ func writeInventoryText(b *bytes.Buffer, opts options, results []inventoryResult
 			return err
 		}
 		if len(res.Coverage.Gaps) > 0 {
-			b.WriteString("\nNot covered:\n")
+			// No blank line when get matched nothing to separate from.
+			if opts.command != cmdGet || len(res.matches) > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString("Not covered:\n")
 			for _, g := range res.Coverage.Gaps {
 				fmt.Fprintf(b, "  - %s\n", g)
 			}
@@ -252,10 +259,20 @@ func writeList(b *bytes.Buffer, r model.Report, obj object, list []item) error {
 	for _, c := range r.Containers {
 		workspaces[c.ID] = c.Name
 	}
-	row("ID", "EMAIL", "NAME", "TYPE", "ROLE", "STATUS", "WORKSPACE")
+	// Only providers with per-workspace memberships can fill WORKSPACE.
+	showWorkspace := slices.ContainsFunc(list, func(it item) bool { return it.value.(model.Principal).ContainerID != "" })
+	header := []string{"ID", "EMAIL", "NAME", "TYPE", "ROLE", "STATUS"}
+	if showWorkspace {
+		header = append(header, "WORKSPACE")
+	}
+	row(header...)
 	for _, it := range list {
 		p := it.value.(model.Principal)
-		row(p.ID, p.Email, p.Name, p.Type, p.Role, p.Status, cmp.Or(workspaces[p.ContainerID], p.ContainerID))
+		cells := []string{p.ID, p.Email, p.Name, p.Type, p.Role, p.Status}
+		if showWorkspace {
+			cells = append(cells, cmp.Or(workspaces[p.ContainerID], p.ContainerID))
+		}
+		row(cells...)
 	}
 	return t.Flush()
 }
