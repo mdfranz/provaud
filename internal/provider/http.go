@@ -110,12 +110,27 @@ func NewClient(name, defaultBaseURL string, secret secrets.Secret, auth func(htt
 // Clean sanitizes a remote string.
 func Clean(s string) string { return sanitize.Text(s, sanitize.MaxLen) }
 
+type attemptKey struct{}
+
+// WithAttempt returns a child context carrying the 1-based request attempt number.
+func WithAttempt(ctx context.Context, attempt int) context.Context {
+	return context.WithValue(ctx, attemptKey{}, attempt)
+}
+
+// Attempt returns the 1-based request attempt number from ctx, or 1 if unset.
+func Attempt(ctx context.Context) int {
+	if n, ok := ctx.Value(attemptKey{}).(int); ok && n > 0 {
+		return n
+	}
+	return 1
+}
+
 // Get fetches path into out, retrying rate limits, server errors and
 // transport failures.
 func (c *Client) Get(ctx context.Context, path string, q url.Values, out any) error {
 	var last error
 	for attempt := range maxAttempts {
-		retryAfter, retry, err := c.once(ctx, path, q, out)
+		retryAfter, retry, err := c.once(WithAttempt(ctx, attempt+1), path, q, out)
 		if err == nil {
 			return nil
 		}

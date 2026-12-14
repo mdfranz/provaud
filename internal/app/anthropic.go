@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/mdfranz/provaud/internal/config"
-	"github.com/mdfranz/provaud/internal/logging"
 	"github.com/mdfranz/provaud/internal/model"
 	"github.com/mdfranz/provaud/internal/provider/anthropic"
+	"github.com/mdfranz/provaud/internal/store"
 )
 
 // Posture check names.
@@ -45,7 +45,8 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 		log = slog.New(slog.DiscardHandler)
 	}
 	ao := o.Anthropic
-	ao.Transport = logging.Transport{Base: ao.Transport, Log: log.With("target", t.Name, "provider", t.Provider)}
+	var rec *store.RecordingTransport
+	ao.Transport, rec = wrapTransport(ao.Transport, log, t, o)
 	c, err := anthropic.New(key, ao)
 	if err != nil {
 		return model.Report{}, err
@@ -54,6 +55,14 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 	org, err := c.Organization(ctx)
 	if err != nil {
 		return model.Report{}, err
+	}
+	if rec != nil {
+		rec.SetOrgID(org.ID)
+	}
+	if o.Store != nil && org.ID != "" {
+		if err := o.Store.SetTargetOrgID(ctx, o.RunID, t.Name, org.ID); err != nil {
+			log.Warn("update target org id failed", "error", err.Error())
+		}
 	}
 	if err := checkExpectedOrg(t, org.ID); err != nil {
 		return model.Report{}, err
