@@ -186,6 +186,10 @@ func writeText(w io.Writer, r model.Report) error {
 		writeTally(&b, r.Keys)
 	}
 
+	if err := writeContainers(&b, r); err != nil {
+		return err
+	}
+
 	if r.Changes != nil {
 		if err := writeChanges(&b, *r.Changes); err != nil {
 			return err
@@ -378,3 +382,49 @@ func writeTally(b *bytes.Buffer, keys []model.AuditedKey) {
 		fmt.Fprintf(b, "  %-15s %3d  %s\n", c, count[c], meaning[c])
 	}
 }
+
+// writeContainers lists every workspace or project with its key count,
+// including ones with no keys. Archived OpenAI projects cannot be listed, so
+// their count is unknown.
+func writeContainers(b *bytes.Buffer, r model.Report) error {
+	if len(r.Containers) == 0 {
+		return nil
+	}
+	label := "Workspaces"
+	if r.Provider == "openai" {
+		label = "Projects"
+	}
+	keys := map[string]int{}
+	for _, k := range r.Keys {
+		keys[k.ContainerID]++
+	}
+	containers := slices.Clone(r.Containers)
+	slices.SortStableFunc(containers, func(a, b model.Container) int {
+		if isArchived(a) != isArchived(b) {
+			if !isArchived(a) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	fmt.Fprintf(b, "\n%s (%d):\n", label, len(containers))
+	t := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(t, "  NAME\tSTATUS\tKEYS")
+	for _, c := range containers {
+		status, count := "active", strconv.Itoa(keys[c.ID])
+		if isArchived(c) {
+			status = "archived"
+			if r.Provider == "openai" {
+				count = "not listed"
+			}
+		}
+		if c.IsDefault {
+			status += ", default"
+		}
+		fmt.Fprintf(t, "  %s\t%s\t%s\n", sanitize.Text(c.Name, nameWidth), status, count)
+	}
+	return t.Flush()
+}
+
+func isArchived(c model.Container) bool { return c.Archived || c.ArchivedAt != nil }

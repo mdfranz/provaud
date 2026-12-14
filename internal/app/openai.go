@@ -28,9 +28,6 @@ const (
 	classAdmin     = "admin"
 )
 
-// projectArchived is the status of an archived OpenAI project.
-const projectArchived = "archived"
-
 // openAIGaps are things this audit does not show.
 var openAIGaps = []string{
 	"keys whose owner or redacted value OpenAI no longer retains are not listed",
@@ -92,7 +89,7 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 	for _, p := range projects {
 		projectIDs = append(projectIDs, p.ID)
 		// OpenAI refuses to list keys of an archived project.
-		if p.Status == projectArchived {
+		if p.Archived() {
 			archived++
 			continue
 		}
@@ -157,6 +154,7 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		Target: t.Name, Provider: t.Provider, OrgID: org.ID, GeneratedAt: at, Thresholds: th,
 		Coverage:   model.Coverage{Gaps: gaps, WorkspaceIDs: projectIDs},
 		Keys:       audit(keys, openAIChecker(admins), th, at),
+		Containers: openai.Containers(meta, projects),
 		Principals: principals,
 		Posture: &model.Posture{
 			CredentialType: "admin_key",

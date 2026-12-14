@@ -462,7 +462,8 @@ func TestAnthropicOrgGovernanceAndOrphanChecks(t *testing.T) {
 	if txt.code != 0 {
 		t.Fatalf("text exit %d: %s", txt.code, txt.errOut)
 	}
-	for _, want := range []string{"Prod Workspace", "orphaned", "default-workspace", "Organization findings:", "excess-admins", "stale-invite"} {
+	for _, want := range []string{"Prod Workspace", "orphaned", "default-workspace", "Organization findings:", "excess-admins", "stale-invite",
+		"Workspaces (3):", "active, default"} {
 		if !strings.Contains(txt.out, want) {
 			t.Errorf("text output missing %q:\n%s", want, txt.out)
 		}
