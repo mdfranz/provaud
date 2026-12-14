@@ -147,4 +147,4 @@ make check    # gofmt, go vet, go test
 make install  # to ~/.local/bin
 ```
 
-CI also runs the race detector, a linter and a vulnerability scan. See [PLAN.md](PLAN.md) for the design and [CLAUDE.md](CLAUDE.md) for the working rules.
+CI also runs the race detector, a linter and a vulnerability scan. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the CLI works today, [PLAN.md](PLAN.md) for the design, and [CLAUDE.md](CLAUDE.md) for the working rules.

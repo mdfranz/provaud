@@ -16,7 +16,7 @@ Use obvious placeholders (`example-workspace`, `key_EXAMPLE`, `user@example.com`
 
 ## Picking up an issue
 
-There is no code yet. Planning changes go directly on `main`; implementation follows the rules below.
+Planning changes go directly on `main`; implementation follows the rules below.
 
 Several agents may work in parallel, often on different machines. Before starting:
 
@@ -59,6 +59,10 @@ Always work on a branch in its own worktree, never in the primary checkout. Othe
 ## Live testing
 
 Tests in the repo never call a real provider. For manual live checks, source `~/keys/openrouter-admin.sh` if it exists (sets `OPENROUTER_MANAGEMENT_KEY`). Read-only calls only; never print the key or commit its output.
+
+## Implementation docs
+
+Update [ARCHITECTURE.md](ARCHITECTURE.md) and the relevant package `IMPL.md` files when behavior or structure changes. Describe the code as built. Keep usage in [README.md](README.md) and planned work in [PLAN.md](PLAN.md).
 
 ## Definition of done
 
