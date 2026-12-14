@@ -73,11 +73,26 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.page(w, r, s.Projects)
 	case r.URL.Path == "/v1/organization/admin_api_keys":
 		s.page(w, r, s.AdminKeys)
+	case isKeys && s.archived(projectID):
+		// The real API refuses to list keys of an archived project.
+		w.WriteHeader(http.StatusBadRequest)
+		reply(w, map[string]any{"error": map[string]any{
+			"message": "Project '" + projectID + "' is archived. You can only list API keys for an active project.",
+		}})
 	case isKeys && q.Get("status") == "all" && q.Get("owner_project_access") == "any":
 		s.page(w, r, s.ProjectKeys[projectID])
 	default:
 		fail(w, http.StatusNotFound)
 	}
+}
+
+func (s *Server) archived(projectID string) bool {
+	for _, p := range s.Projects {
+		if p["id"] == projectID {
+			return p["status"] == "archived"
+		}
+	}
+	return false
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request, items []map[string]any) {

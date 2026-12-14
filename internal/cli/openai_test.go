@@ -83,10 +83,10 @@ func exampleOpenAI(t *testing.T) *testopenai.Server {
 		projectKey("key_EXAMPLE_UNUSED", map[string]any{"last_used_at": nil}),
 		projectKey("key_EXAMPLE_OFF", map[string]any{"status": "inactive"}),
 		projectKey("key_EXAMPLE_PAST", map[string]any{"status": "inactive", "expires_at": openAINow.Unix()}),
-	}
-	s.ProjectKeys["proj_EXAMPLE_B"] = []map[string]any{
 		projectKey("key_EXAMPLE_GONE", map[string]any{"status": "inactive", "deleted_at": old, "expires_at": nil}),
 	}
+	// The fake refuses to list these, as the real API does for an archived project.
+	s.ProjectKeys["proj_EXAMPLE_B"] = []map[string]any{projectKey("key_EXAMPLE_HIDDEN", nil)}
 	s.AdminKeys = []map[string]any{
 		adminKey("key_EXAMPLE_ADMIN_1", nil),
 		adminKey("key_EXAMPLE_ADMIN_2", nil),
@@ -142,6 +142,14 @@ func TestOpenAIAudit(t *testing.T) {
 	}
 	if strings.Contains(r.out, testopenai.Key) {
 		t.Error("output has the credential")
+	}
+	if !slices.Contains(report.Coverage.Gaps, "keys in 1 archived project are not listed: OpenAI lists keys only for active projects") {
+		t.Errorf("no archived-project gap: %v", report.Coverage.Gaps)
+	}
+	for _, req := range s.Requests() {
+		if strings.Contains(req, "proj_EXAMPLE_B/api_keys") {
+			t.Errorf("listed keys of an archived project: %s", req)
+		}
 	}
 }
 
@@ -224,7 +232,8 @@ func TestOpenAITextDiffAndOrganization(t *testing.T) {
 		}
 	}
 
-	s.ProjectKeys["proj_EXAMPLE_B"] = nil
+	a := s.ProjectKeys["proj_EXAMPLE_A"]
+	s.ProjectKeys["proj_EXAMPLE_A"] = slices.DeleteFunc(slices.Clone(a), func(k map[string]any) bool { return k["id"] == "key_EXAMPLE_GONE" })
 	diff := readReport(t, runOpenAI(t, s, stateHome, testopenai.Key, "--json")).Changes
 	if diff.Status != model.SnapshotCompared || len(diff.Vanished) != 1 || len(diff.New) != 0 || len(diff.Changed) != 0 {
 		t.Errorf("diff: %+v", diff)
@@ -247,7 +256,7 @@ func TestOpenAIFailures(t *testing.T) {
 	if got := s.Requests(); len(got) != 0 {
 		t.Errorf("requests were sent: %v", got)
 	}
-	for _, path := range []string{"/v1/organization/projects/proj_EXAMPLE_B/api_keys", "/v1/organization/admin_api_keys"} {
+	for _, path := range []string{"/v1/organization/projects/proj_EXAMPLE_A/api_keys", "/v1/organization/admin_api_keys"} {
 		s.Fail[path] = []int{http.StatusForbidden}
 		if r := runOpenAI(t, s, t.TempDir(), testopenai.Key); r.code != 1 || r.out != "" || strings.Contains(r.errOut, testopenai.Key) {
 			t.Errorf("%s: %d %q %q", path, r.code, r.out, r.errOut)

@@ -27,6 +27,9 @@ const (
 	classAdmin     = "admin"
 )
 
+// projectArchived is the status of an archived OpenAI project.
+const projectArchived = "archived"
+
 // openAIGaps are things this audit does not show.
 var openAIGaps = []string{
 	"keys whose owner or redacted value OpenAI no longer retains are not listed",
@@ -83,12 +86,18 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 	var keys []model.Key
 	projectIDs := []string{}
 	listed := map[string]bool{}
+	archived := 0
 	for _, p := range projects {
+		projectIDs = append(projectIDs, p.ID)
+		// OpenAI refuses to list keys of an archived project.
+		if p.Status == projectArchived {
+			archived++
+			continue
+		}
 		projectKeys, err := c.ProjectKeys(ctx, p.ID)
 		if err != nil {
 			return model.Report{}, fmt.Errorf("project keys: %w", err)
 		}
-		projectIDs = append(projectIDs, p.ID)
 		for _, k := range projectKeys {
 			listed[k.ID] = true
 			keys = append(keys, normalizeProjectKey(t, org.ID, p, k, at))
@@ -116,6 +125,13 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		keys = append(keys, n)
 	}
 	gaps := slices.Clone(openAIGaps)
+	if archived > 0 {
+		noun := "projects"
+		if archived == 1 {
+			noun = "project"
+		}
+		gaps = append(gaps, fmt.Sprintf("keys in %d archived %s are not listed: OpenAI lists keys only for active projects", archived, noun))
+	}
 	if unplaced > 0 {
 		gaps = append(gaps, fmt.Sprintf("the Admin key list returned %d project keys whose project and active status could not be confirmed", unplaced))
 	}
