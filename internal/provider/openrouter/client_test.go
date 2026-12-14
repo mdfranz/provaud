@@ -240,7 +240,7 @@ func TestWorkspaceSettingsAndBudgets(t *testing.T) {
 		t.Fatalf("got %+v, %v", d, err)
 	}
 	b, err := c.WorkspaceBudgets(context.Background(), "ws-a")
-	if err != nil || b.Count != 2 {
+	if err != nil || b != 2 {
 		t.Fatalf("got %+v, %v", b, err)
 	}
 }
@@ -260,5 +260,25 @@ func TestMembersPaginate(t *testing.T) {
 	org, err := c.OrgMembers(context.Background())
 	if err != nil || len(org) != 5 {
 		t.Fatalf("organization: %d, %v", len(org), err)
+	}
+}
+
+func TestMalformedWorkspaceResponses(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, path, body string
+		call             func(*Client) error
+	}{
+		{"workspace without data", "/workspaces/ws-a", `{}`, func(c *Client) error { _, err := c.Workspace(ctx, "ws-a"); return err }},
+		{"workspace without id", "/workspaces/ws-a", `{"data":{}}`, func(c *Client) error { _, err := c.Workspace(ctx, "ws-a"); return err }},
+		{"budgets without data", "/workspaces/ws-a/budgets", `{}`, func(c *Client) error { _, err := c.WorkspaceBudgets(ctx, "ws-a"); return err }},
+		{"members without count", "/workspaces/ws-a/members", `{"data":[]}`, func(c *Client) error { _, err := c.WorkspaceMembers(ctx, "ws-a"); return err }},
+		{"member without user_id", "/workspaces/ws-a/members", `{"data":[{"role":"member"}],"total_count":1}`, func(c *Client) error { _, err := c.WorkspaceMembers(ctx, "ws-a"); return err }},
+	} {
+		s := testrouter.New(t)
+		s.Failures[tc.path] = []testrouter.Failure{{Status: 200, Body: tc.body}}
+		if err := tc.call(client(s.URL, nil)); err == nil {
+			t.Errorf("%s: no error", tc.name)
+		}
 	}
 }

@@ -59,15 +59,6 @@ type WorkspaceDetail struct {
 	IOLoggingEnabled           bool       `json:"is_observability_io_logging_enabled"`
 	ObservabilityBroadcast     bool       `json:"is_observability_broadcast_enabled"`
 	DataDiscountLoggingEnabled bool       `json:"is_data_discount_logging_enabled"`
-	DisabledServerTools        []string   `json:"disabled_server_tools"`
-	IOLoggingSamplingRate      *float64   `json:"io_logging_sampling_rate"`
-}
-
-// Budgets is how many budgets a workspace has. The item shape is not known, so
-// only the count is kept.
-type Budgets struct {
-	Count                int
-	IncludeBYOKInBudgets bool
 }
 
 // OrgMember is an organization member from /organization/members, which needs

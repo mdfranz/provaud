@@ -198,12 +198,16 @@ func writeText(w io.Writer, r model.Report) error {
 		for _, c := range r.Containers {
 			names[c.ID] = c.Name
 		}
+		members := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 		for _, p := range r.Principals {
 			keys := "?"
 			if p.KeyCount != nil {
 				keys = strconv.Itoa(*p.KeyCount)
 			}
-			fmt.Fprintf(&b, "  %s  %-8s %s keys  %s\n", sanitize.Text(cmp.Or(p.Email, p.ID), nameWidth), sanitize.Text(p.Role, 12), keys, sanitize.Text(cmp.Or(names[p.ContainerID], p.ContainerID), nameWidth))
+			fmt.Fprintf(members, "  %s\t%s\t%s keys\t%s\n", sanitize.Text(cmp.Or(p.Email, p.ID), nameWidth), sanitize.Text(p.Role, sanitize.MaxLen), keys, sanitize.Text(cmp.Or(names[p.ContainerID], p.ContainerID), nameWidth))
+		}
+		if err := members.Flush(); err != nil {
+			return err
 		}
 	}
 

@@ -47,6 +47,8 @@ type Server struct {
 	// OrgMembers is served at /organization/members; set it to nil to answer 403, as for a
 	// workspace-scoped key.
 	OrgMembers []OrgMember
+	// NoKeyWorkspaceID leaves workspace_id off listed keys.
+	NoKeyWorkspaceID bool
 	// Settings overrides fields of a workspace's settings.
 	Settings map[string]map[string]any
 	// Forbidden lists paths that answer 403, as for a key of the wrong scope.
@@ -139,6 +141,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"hash": fmt.Sprintf("hash-%s-%s", id, name), "name": name, "workspace_id": id,
 				"created_at": "2026-01-02T03:04:05.123456+00:00", "limit": nil, "expires_at": nil,
 				"tags": []map[string]any{{"key": "team", "value": nil}},
+			}
+			if s.NoKeyWorkspaceID {
+				delete(key, "workspace_id")
 			}
 			maps.Copy(key, s.Fields[name])
 			data = append(data, key)

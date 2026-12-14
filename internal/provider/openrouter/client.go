@@ -187,23 +187,26 @@ func (c *Client) Workspace(ctx context.Context, workspaceID string) (WorkspaceDe
 	}
 	d := *resp.Data
 	d.ID, d.Name = clean(d.ID), clean(d.Name)
+	if d.ID == "" {
+		return WorkspaceDetail{}, errors.New("openrouter: workspace has no id")
+	}
 	cleanPtr(d.DefaultGuardrailID)
 	return d, nil
 }
 
-// WorkspaceBudgets counts a workspace's budgets.
-func (c *Client) WorkspaceBudgets(ctx context.Context, workspaceID string) (Budgets, error) {
+// WorkspaceBudgets counts a workspace's budgets. The item shape is not known,
+// so only the count is returned.
+func (c *Client) WorkspaceBudgets(ctx context.Context, workspaceID string) (int, error) {
 	var resp struct {
-		Data                 *[]json.RawMessage `json:"data"`
-		IncludeBYOKInBudgets bool               `json:"include_byok_in_budgets"`
+		Data *[]json.RawMessage `json:"data"`
 	}
 	if err := c.http.Get(ctx, "/workspaces/"+url.PathEscape(workspaceID)+"/budgets", nil, &resp); err != nil {
-		return Budgets{}, err
+		return 0, err
 	}
 	if resp.Data == nil {
-		return Budgets{}, errors.New("openrouter: budgets response has no data field")
+		return 0, errors.New("openrouter: budgets response has no data field")
 	}
-	return Budgets{Count: len(*resp.Data), IncludeBYOKInBudgets: resp.IncludeBYOKInBudgets}, nil
+	return len(*resp.Data), nil
 }
 
 // paginate reads by offset. Each request after the first starts one item early:

@@ -387,3 +387,41 @@ func TestOrgMembersNameKeyOwners(t *testing.T) {
 		t.Errorf("text report lacks email:\n%s", text.out)
 	}
 }
+
+// A workspace-scoped key whose keys carry no workspace ID still counts them,
+// even when only the member list names the workspace.
+func TestKeysWithoutWorkspaceID(t *testing.T) {
+	for _, settingsRefused := range []bool{false, true} {
+		s := testrouter.New(t)
+		s.WorkspaceScoped, s.NoKeyWorkspaceID = true, true
+		s.Keys[""] = []string{"k1"}
+		s.Fields = map[string]map[string]any{"k1": {"creator_user_id": "user-a"}}
+		s.Members["ws-default"] = []testrouter.Member{{UserID: "user-a", Role: "member"}}
+		if settingsRefused {
+			s.Forbidden = map[string]bool{"/workspaces/default": true}
+		}
+		r := run(t, s, testrouter.Key, "--json")
+		var got model.Report
+		if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+			t.Fatalf("%v: %+v", err, r)
+		}
+		if len(got.Principals) != 1 || got.Principals[0].ContainerID != "ws-default" ||
+			got.Principals[0].KeyCount == nil || *got.Principals[0].KeyCount != 1 || got.Keys[0].ContainerID != "ws-default" {
+			t.Errorf("settings refused %v: %+v %+v", settingsRefused, got.Principals, got.Keys)
+		}
+	}
+}
+
+func TestNoKeysStillReadsDefaultWorkspace(t *testing.T) {
+	s := testrouter.New(t)
+	s.WorkspaceScoped = true
+	s.Settings = map[string]map[string]any{"ws-default": {"default_guardrail_id": "guardrail-EXAMPLE"}}
+	r := run(t, s, testrouter.Key, "--json")
+	var got model.Report
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	if len(got.Containers) != 1 || got.Containers[0].ID != "ws-default" || !got.Containers[0].Settings["has_default_guardrail"] {
+		t.Errorf("containers: %+v", got.Containers)
+	}
+}

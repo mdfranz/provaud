@@ -92,6 +92,19 @@ func collectOpenRouterOrg(ctx context.Context, c *openrouter.Client, t config.Ta
 		}
 
 		members, err := c.WorkspaceMembers(ctx, id)
+		// The "default" alias stands in until a response names the workspace.
+		if id == defaultWorkspace && len(members) > 0 && members[0].WorkspaceID != "" {
+			id = members[0].WorkspaceID
+		}
+		// With one workspace in view, a key listed without a workspace ID is
+		// in it.
+		if len(ids) == 1 && id != defaultWorkspace {
+			for i := range keys {
+				if keys[i].ContainerID == "" {
+					keys[i].ContainerID = id
+				}
+			}
+		}
 		switch {
 		case refused(err):
 			gap("workspace members are unavailable to this credential")
@@ -119,13 +132,13 @@ func collectOpenRouterOrg(ctx context.Context, c *openrouter.Client, t config.Ta
 			out.findings = append(out.findings, checkOpenRouterAdmins(members, id)...)
 		}
 
-		b, err := c.WorkspaceBudgets(ctx, id)
+		budgets, err := c.WorkspaceBudgets(ctx, id)
 		switch {
 		case refused(err):
 			gap("workspace budgets are unavailable to this credential")
 		case err != nil:
 			return out, fmt.Errorf("workspace budgets: %w", err)
-		case b.Count == 0:
+		case budgets == 0:
 			out.findings = append(out.findings, model.Finding{
 				Check:    CheckNoBudget,
 				Severity: model.Low,
