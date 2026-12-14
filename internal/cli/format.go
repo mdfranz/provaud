@@ -66,12 +66,10 @@ func writeMultiText(w io.Writer, r model.MultiReport) error {
 func writeText(w io.Writer, r model.Report) error {
 	var b bytes.Buffer
 	flagged := 0
-	workspaces := map[string]bool{}
 	for _, k := range r.Keys {
 		if len(k.Findings) > 0 {
 			flagged++
 		}
-		workspaces[k.ContainerID] = true
 	}
 	targetLabel := ""
 	if r.Target != "" && r.Target != r.Provider {
@@ -79,7 +77,6 @@ func writeText(w io.Writer, r model.Report) error {
 	}
 	anthropic := r.Provider == "anthropic"
 	openAI := r.Provider == "openai"
-	openRouter := r.Provider == "openrouter"
 	if anthropic {
 		stale := ""
 		if !r.Thresholds.NoStale {
@@ -100,87 +97,8 @@ func writeText(w io.Writer, r model.Report) error {
 	}
 
 	if len(r.Keys) > 0 {
-		showWorkspace := len(workspaces) > 1
 		b.WriteByte('\n')
-		t := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-		header := []string{"RISK", "NAME", "STATUS", "AGE", "LAST USED", "EXPIRES", "LIMIT", "USAGE", "FINDINGS"}
-		// columns picks the cells of keyRow that the provider can fill.
-		columns := []int{0, 1, 2, 3, 4, 5, 6, 7, 8}
-		lookback := 0
-		if anthropic {
-			columns = []int{0, 1, 2, 3, 5, 8}
-			if r.Usage != nil {
-				lookback = int(r.GeneratedAt.Sub(r.Usage.Start) / (24 * time.Hour))
-				columns = []int{0, 1, 2, 3, 4, 5, 8}
-				if r.Usage.CostAvailable {
-					header[7] = fmt.Sprintf("COST %dd", lookback)
-					columns = []int{0, 1, 2, 3, 4, 5, 7, 8}
-				}
-			}
-			header = pick(header, columns)
-		}
-		container := "WORKSPACE"
-		if openAI {
-			// Spend limits and usage are not collected.
-			columns = []int{0, 1, 2, 3, 4, 5, 8}
-			header = pick(header, columns)
-			container = "PROJECT"
-		}
-		if openAI || openRouter {
-			header = slices.Insert(header, 2, "OWNER")
-		}
-		if showWorkspace {
-			header = slices.Insert(header, 2, container)
-		}
-		if openAI {
-			header = slices.Insert(header, 2, "CLASS")
-		}
-		fmt.Fprintln(t, strings.Join(header, "\t"))
-		principals := map[string]model.Principal{}
-		for _, p := range r.Principals {
-			principals[p.ID] = p
-		}
-		for _, k := range r.Keys {
-			row := keyRow(k, r.GeneratedAt)
-			workspace := k.ContainerName
-			if anthropic {
-				// No match means no use as far as the data reaches, or
-				// unknown if it is incomplete.
-				if r.Usage != nil && k.LastUsedAt == nil {
-					row[4] = "unknown"
-					if r.Usage.Complete {
-						row[4] = "none to " + r.Usage.CoveredThrough.UTC().Format(time.DateOnly)
-					}
-				}
-				row = pick(row, columns)
-				if workspace == "" {
-					workspace = k.ContainerID
-				}
-				if workspace == "" {
-					workspace = "(organization)"
-				}
-			}
-			if openAI {
-				row = pick(row, columns)
-				if k.ContainerID == "" {
-					workspace = "(organization)"
-					if k.Class != "admin" {
-						workspace = "(unknown)"
-					}
-				}
-			}
-			if openAI || openRouter {
-				row = slices.Insert(row, 2, sanitize.Text(ownerLabel(k.Key, principals), nameWidth))
-			}
-			if showWorkspace {
-				row = slices.Insert(row, 2, sanitize.Text(workspace, nameWidth))
-			}
-			if openAI {
-				row = slices.Insert(row, 2, k.Class)
-			}
-			fmt.Fprintln(t, strings.Join(row, "\t"))
-		}
-		if err := t.Flush(); err != nil {
+		if err := writeKeyTable(&b, r, false); err != nil {
 			return err
 		}
 		writeTally(&b, r.Keys)
@@ -235,6 +153,105 @@ func writeText(w io.Writer, r model.Report) error {
 	}
 	_, err := w.Write(b.Bytes())
 	return err
+}
+
+// writeKeyTable prints one row per key. An inventory table shows the key ID in
+// place of the risk and findings columns.
+func writeKeyTable(b *bytes.Buffer, r model.Report, inventory bool) error {
+	workspaces := map[string]bool{}
+	for _, k := range r.Keys {
+		workspaces[k.ContainerID] = true
+	}
+	anthropic := r.Provider == "anthropic"
+	openAI := r.Provider == "openai"
+	openRouter := r.Provider == "openrouter"
+	showWorkspace := len(workspaces) > 1
+	t := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
+	header := []string{"RISK", "NAME", "STATUS", "AGE", "LAST USED", "EXPIRES", "LIMIT", "USAGE", "FINDINGS"}
+	// columns picks the cells of keyRow that the provider can fill.
+	columns := []int{0, 1, 2, 3, 4, 5, 6, 7, 8}
+	lookback := 0
+	if anthropic {
+		columns = []int{0, 1, 2, 3, 5, 8}
+		if r.Usage != nil {
+			lookback = int(r.GeneratedAt.Sub(r.Usage.Start) / (24 * time.Hour))
+			columns = []int{0, 1, 2, 3, 4, 5, 8}
+			if r.Usage.CostAvailable {
+				header[7] = fmt.Sprintf("COST %dd", lookback)
+				columns = []int{0, 1, 2, 3, 4, 5, 7, 8}
+			}
+		}
+		header = pick(header, columns)
+	}
+	container := "WORKSPACE"
+	if openAI {
+		// Spend limits and usage are not collected.
+		columns = []int{0, 1, 2, 3, 4, 5, 8}
+		header = pick(header, columns)
+		container = "PROJECT"
+	}
+	if openAI || openRouter {
+		header = slices.Insert(header, 2, "OWNER")
+	}
+	if showWorkspace {
+		header = slices.Insert(header, 2, container)
+	}
+	if openAI {
+		header = slices.Insert(header, 2, "CLASS")
+	}
+	if inventory {
+		// Every column set starts with RISK and ends with FINDINGS.
+		header = slices.Insert(header[1:len(header)-1], 0, "ID")
+	}
+	fmt.Fprintln(t, strings.Join(header, "\t"))
+	principals := map[string]model.Principal{}
+	for _, p := range r.Principals {
+		principals[p.ID] = p
+	}
+	for _, k := range r.Keys {
+		row := keyRow(k, r.GeneratedAt)
+		workspace := k.ContainerName
+		if anthropic {
+			// No match means no use as far as the data reaches, or
+			// unknown if it is incomplete.
+			if r.Usage != nil && k.LastUsedAt == nil {
+				row[4] = "unknown"
+				if r.Usage.Complete {
+					row[4] = "none to " + r.Usage.CoveredThrough.UTC().Format(time.DateOnly)
+				}
+			}
+			row = pick(row, columns)
+			if workspace == "" {
+				workspace = k.ContainerID
+			}
+			if workspace == "" {
+				workspace = "(organization)"
+			}
+		}
+		if openAI {
+			row = pick(row, columns)
+			if k.ContainerID == "" {
+				workspace = "(organization)"
+				if k.Class != "admin" {
+					workspace = "(unknown)"
+				}
+			}
+		}
+		if openAI || openRouter {
+			row = slices.Insert(row, 2, sanitize.Text(ownerLabel(k.Key, principals), nameWidth))
+		}
+		if showWorkspace {
+			row = slices.Insert(row, 2, sanitize.Text(workspace, nameWidth))
+		}
+		if openAI {
+			row = slices.Insert(row, 2, k.Class)
+		}
+		if inventory {
+			row = slices.Insert(row[1:len(row)-1], 0, sanitize.Text(k.ID, sanitize.MaxLen))
+		}
+		fmt.Fprintln(t, strings.Join(row, "\t"))
+	}
+	return t.Flush()
 }
 
 func pick(cells []string, columns []int) []string {

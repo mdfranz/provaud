@@ -4,28 +4,97 @@ A read-only audit of LLM provider API keys. It flags risky keys and reports what
 
 ## Quick start
 
-Needs Go 1.26.12 or later (older versions download it automatically), a C compiler (the SQLite driver uses cgo, so `CGO_ENABLED=0` builds cannot run an audit) and an OpenRouter [management key](https://openrouter.ai/settings/management-keys). Give the key **Read Only** access to API keys and Workspaces.
+Needs Go 1.26.12 or later (older versions download it automatically), a C compiler (the SQLite driver uses cgo, so `CGO_ENABLED=0` builds cannot run an audit) and a management or admin key for each provider you audit.
+
+### OpenRouter
+
+Create a [management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys). Where you create it sets its scope, so for every workspace use the [organization's Management keys page](https://openrouter.ai/settings/management-keys). A key made on a workspace's **Keys** → **Management keys** tab covers only that workspace. The organization page lists both, with a **Scope** column.
+
+<img src="docs/images/openrouter-management-keys.png" alt="OpenRouter Organization management keys page, showing Organization and Workspace scopes" width="600">
+
+| Option | Choices |
+| :--- | :--- |
+| Name | Free text |
+| Expiration | Chosen at creation; set one |
+| Access level | **Read/write**, **Read only** (all reads the scope allows) or **Custom** (per resource: **Read Only**, **Read & Write** where offered, or **None**) |
+
+Choose **Read only**. For less access, choose **Custom** and grant **Read Only** on:
+
+| Resource | Without it |
+| :--- | :--- |
+| API keys | Required |
+| Workspaces | Only one workspace is covered (`PARTIAL COVERAGE`), and no workspace settings |
+| Workspace members | No members or admin count |
+| Budgets | No budget check |
+| Organization members (organization keys only) | Users show as IDs, without names or emails |
+
+Organization keys need an organization admin; workspace keys need a workspace or organization admin. Access level, scope and expiration cannot be changed later: create a new key and delete the old one.
 
 ```bash
 export OPENROUTER_MANAGEMENT_KEY=...
 go run ./cmd/provaud audit openrouter
 ```
 
-For Anthropic, set a Console [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys) (`sk-ant-admin01-...`). `provaud` only sends `GET` requests, but the key itself is **not read-only**, so give it a short expiry.
+### Anthropic
+
+Create a Console [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys) (`sk-ant-admin01-...`) on the [Admin keys](https://platform.claude.com/keys/admin-keys) page.
+
+<img src="docs/images/anthropic-keys.png" alt="Claude Console Keys menu, with Admin keys below API keys" width="800">
+
+| Option | Choices |
+| :--- | :--- |
+| Name | Free text |
+| [Expiration](https://platform.claude.com/docs/en/manage-claude/api-keys#key-expiration) | 3 hours, 1 day, 7 days, 30 days, a custom date, or **Never** (an organization policy can cap this). Cannot be changed later |
+| Permissions | **None to choose** |
+
+`provaud` only sends `GET` requests, but the key itself is **not read-only**: it can manage members, invites, workspaces and API keys. Give it a short expiry. If the Safety Cases API is available to your organization, the key can also read flagged messages and respond to cases.
+
+You need the admin role in an organization; individual accounts cannot create Admin keys.
 
 ```bash
 export ANTHROPIC_ADMIN_KEY=...
 go run ./cmd/provaud audit anthropic
 ```
 
-For OpenAI, set an [Admin API key](https://platform.openai.com/settings/organization/admin-keys) (`sk-admin-...`). Only organization owners can create one. Give it read-only permissions and a short expiry; `provaud` only sends `GET` requests but cannot check what the key may do.
+### OpenAI
+
+Create an [Admin API key](https://platform.openai.com/settings/organization/admin-keys) (`sk-admin-...`): **Create new admin key**.
+
+<img src="docs/images/openai-admin-keys.png" alt="OpenAI organization settings menu, with Admin keys" width="240">
+
+| Option | Choices |
+| :--- | :--- |
+| Name | Free text |
+| Permissions | Chosen at creation; pick read-only access |
+| Expiration | Set one. The [API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/admin_api_keys) allows up to 365 days, or none |
+
+Only organization owners can create one. `provaud` only sends `GET` requests but cannot check what the key may do. OpenAI documents no way to edit a key's permissions or expiry, so to change them, create a new key and delete the old one.
 
 ```bash
 export OPENAI_ADMIN_KEY=...
 go run ./cmd/provaud audit openai
 ```
 
+### All providers
+
 Run `provaud audit` without a provider name to audit all configured targets (or all providers whose default environment variables are set when no config file is present).
+
+## List and get
+
+`list` shows every object of one kind and `get` shows all fields of one:
+
+```bash
+provaud list <target|provider> <object>
+provaud get <target|provider> <object> <id|name>
+```
+
+| Object | Also accepted | OpenRouter | Anthropic | OpenAI |
+| :--- | :--- | :--- | :--- | :--- |
+| `keys` | `key` | keys | keys | project and Admin keys |
+| `workspaces` | `projects`, `containers` | workspaces | workspaces | projects |
+| `users` | `principals` | workspace members | organization users | users and key owners |
+
+Singular and plural names work. `get` matches an ID first, then a name (or a user's email); a name shared by several IDs is an error that lists them. Both take `--config`, `--state-dir`, `--usage-lookback-days` and `--json`, make the same requests as `audit`, and never save or compare snapshots.
 
 ## Flags
 
@@ -39,7 +108,9 @@ Run `provaud audit` without a provider name to audit all configured targets (or 
 | `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots and the request database are saved |
 | `--json` | off | Print the full report as JSON |
 
-Exit codes: `0` the audit ran (with or without findings), `1` it failed, `2` bad usage.
+The three threshold flags apply to `audit` only.
+
+Exit codes: `0` the command ran (with or without findings), `1` it failed or `get` found nothing, `2` bad usage.
 
 `PROVAUD_LOG_PATH` and `PROVAUD_LOG_LEVEL` (`debug`, `info`, `warn`, `error`) control the local log, which defaults to `provaud.log` in the default state directory.
 
