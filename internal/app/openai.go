@@ -10,6 +10,7 @@ import (
 
 	"github.com/mdfranz/provaud/internal/config"
 	"github.com/mdfranz/provaud/internal/model"
+	"github.com/mdfranz/provaud/internal/provider"
 	"github.com/mdfranz/provaud/internal/provider/openai"
 	"github.com/mdfranz/provaud/internal/store"
 )
@@ -35,7 +36,7 @@ var openAIGaps = []string{
 	"keys whose owner or redacted value OpenAI no longer retains are not listed",
 	"staleness is unknown for keys without a last-use timestamp",
 	"audit logs are not read: who created, changed or deleted a key, and whether audit logging is on, is unknown",
-	"spend limits, members and service accounts are not checked: review them in the OpenAI dashboard",
+	"spend limits, member roles and service accounts are not checked: review them in the OpenAI dashboard",
 }
 
 // AuditOpenAI lists every project's keys and the Admin keys and checks them.
@@ -86,6 +87,7 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 	var keys []model.Key
 	projectIDs := []string{}
 	listed := map[string]bool{}
+	inline := map[string]model.Principal{}
 	archived := 0
 	for _, p := range projects {
 		projectIDs = append(projectIDs, p.ID)
@@ -100,6 +102,9 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		}
 		for _, k := range projectKeys {
 			listed[k.ID] = true
+			if p, ok := inlineOwner(k); ok {
+				inline[p.ID] = p
+			}
 			keys = append(keys, normalizeProjectKey(t, org.ID, p, k, at))
 		}
 	}
@@ -115,6 +120,12 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		if listed[k.ID] {
 			continue
 		}
+		// A project listing is preferred: it also gives the email.
+		if o := k.Owner; o != nil && o.ID != "" && o.Name != "" {
+			if _, ok := inline[o.ID]; !ok {
+				inline[o.ID] = model.Principal{ID: o.ID, Type: o.Type, Name: o.Name}
+			}
+		}
 		n := normalizeAdminKey(t, org.ID, k, at)
 		switch {
 		case n.Class != classAdmin:
@@ -124,7 +135,13 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		}
 		keys = append(keys, n)
 	}
+	meta := provider.TargetMeta{Target: t.Name, Provider: t.Provider, OrgID: org.ID}
+	principals, ownerGaps, err := openAIPrincipals(ctx, c, meta, projects, keys, inline)
+	if err != nil {
+		return model.Report{}, err
+	}
 	gaps := slices.Clone(openAIGaps)
+	gaps = append(gaps, ownerGaps...)
 	if archived > 0 {
 		noun := "projects"
 		if archived == 1 {
@@ -138,8 +155,9 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 
 	report := model.Report{
 		Target: t.Name, Provider: t.Provider, OrgID: org.ID, GeneratedAt: at, Thresholds: th,
-		Coverage: model.Coverage{Gaps: gaps, WorkspaceIDs: projectIDs},
-		Keys:     audit(keys, openAIChecker(admins), th, at),
+		Coverage:   model.Coverage{Gaps: gaps, WorkspaceIDs: projectIDs},
+		Keys:       audit(keys, openAIChecker(admins), th, at),
+		Principals: principals,
 		Posture: &model.Posture{
 			CredentialType: "admin_key",
 			Findings: []model.Finding{{
@@ -183,11 +201,11 @@ func normalizeProjectKey(t config.Target, orgID string, p openai.Project, k open
 	}
 	if o := k.Owner; o != nil {
 		n.OwnerType = o.Type
-		switch {
-		case o.User != nil:
-			n.OwnerID = o.User.ID
-		case o.ServiceAccount != nil:
-			n.OwnerID = o.ServiceAccount.ID
+		for _, p := range []*openai.Principal{o.User, o.ServiceAccount} {
+			if p != nil {
+				n.OwnerID = p.ID
+				break
+			}
 		}
 	}
 	// OpenAI reports expired keys as inactive; say why where it can be told.

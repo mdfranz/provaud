@@ -79,7 +79,7 @@ func (c *Client) ProjectKeys(ctx context.Context, projectID string) ([]ProjectKe
 			o.Type = provider.Clean(o.Type)
 			for _, p := range []*Principal{o.User, o.ServiceAccount} {
 				if p != nil {
-					p.ID = provider.Clean(p.ID)
+					p.ID, p.Name, p.Email = provider.Clean(p.ID), provider.Clean(p.Name), provider.Clean(p.Email)
 				}
 			}
 		}
@@ -95,8 +95,30 @@ func (c *Client) AdminKeys(ctx context.Context) ([]AdminKey, error) {
 		k := &all[i]
 		k.ID, k.Name, k.RedactedValue = provider.Clean(k.ID), provider.Clean(k.Name), provider.Clean(k.RedactedValue)
 		if o := k.Owner; o != nil {
-			o.Type, o.ID = provider.Clean(o.Type), provider.Clean(o.ID)
+			o.Type, o.ID, o.Name = provider.Clean(o.Type), provider.Clean(o.ID), provider.Clean(o.Name)
 		}
+	}
+	return all, err
+}
+
+// Users lists the organization's members.
+func (c *Client) Users(ctx context.Context) ([]User, error) {
+	all, err := list(ctx, c, "/v1/organization/users", url.Values{}, func(u User) string { return u.ID })
+	for i := range all {
+		u := &all[i]
+		u.ID, u.Name, u.Email, u.Role = provider.Clean(u.ID), provider.Clean(u.Name), provider.Clean(u.Email), provider.Clean(u.Role)
+	}
+	return all, err
+}
+
+// ServiceAccounts lists a project's service accounts. OpenAI refuses this for
+// an archived project.
+func (c *Client) ServiceAccounts(ctx context.Context, projectID string) ([]ServiceAccount, error) {
+	all, err := list(ctx, c, "/v1/organization/projects/"+url.PathEscape(projectID)+"/service_accounts", url.Values{},
+		func(a ServiceAccount) string { return a.ID })
+	for i := range all {
+		a := &all[i]
+		a.ID, a.Name, a.Role = provider.Clean(a.ID), provider.Clean(a.Name), provider.Clean(a.Role)
 	}
 	return all, err
 }

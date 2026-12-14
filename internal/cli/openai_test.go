@@ -263,3 +263,174 @@ func TestOpenAIFailures(t *testing.T) {
 		}
 	}
 }
+
+func exampleOwners(t *testing.T) *testopenai.Server {
+	t.Helper()
+	s := testopenai.New(t)
+	s.PageSize = 2
+	s.Projects = []map[string]any{
+		{"id": "proj_EXAMPLE_A", "name": "example-a", "status": "active"},
+		{"id": "proj_EXAMPLE_B", "name": "example-b", "status": "archived"},
+	}
+	// Three users span two pages; the last one owns the Admin key.
+	s.Users = []map[string]any{
+		{"id": "user-EXAMPLE", "name": "Example Person", "email": "person@example.com", "role": "owner"},
+		{"id": "user-EXAMPLE-2", "name": "Other Person", "email": "other@example.com", "role": "reader"},
+		{"id": "user-EXAMPLE-3", "name": "Admin Person", "email": "admin@example.com", "role": "owner"},
+	}
+	s.ServiceAccounts["proj_EXAMPLE_A"] = []map[string]any{{"id": "svc_EXAMPLE", "name": "example-bot", "role": "member"}}
+	s.ProjectKeys["proj_EXAMPLE_A"] = []map[string]any{
+		projectKey("key_EXAMPLE_USER", nil),
+		projectKey("key_EXAMPLE_BOT", map[string]any{"owner": map[string]any{
+			"type": "service_account", "service_account": map[string]any{"id": "svc_EXAMPLE"},
+		}}),
+		projectKey("key_EXAMPLE_LEFT", map[string]any{"owner": map[string]any{
+			"type": "user", "user": map[string]any{"id": "user-EXAMPLE-GONE"},
+		}}),
+		// The listing names this owner although they are not in the user list.
+		projectKey("key_EXAMPLE_INLINE", map[string]any{"owner": map[string]any{
+			"type": "user", "user": map[string]any{"id": "user-EXAMPLE-FORMER", "name": "Former Person", "email": "former@example.com"},
+		}}),
+	}
+	s.AdminKeys = []map[string]any{adminKey("key_EXAMPLE_ADMIN", map[string]any{
+		"owner": map[string]any{"type": "user", "id": "user-EXAMPLE-3"},
+	})}
+	return s
+}
+
+// ownerOf returns the principal that owns key id, and whether there is one.
+func ownerOf(report model.Report, id string) (model.Principal, bool) {
+	for _, k := range report.Keys {
+		if k.ID != id {
+			continue
+		}
+		for _, p := range report.Principals {
+			if p.ID == k.OwnerID {
+				return p, true
+			}
+		}
+	}
+	return model.Principal{}, false
+}
+
+func TestOpenAIOwnerNames(t *testing.T) {
+	s := exampleOwners(t)
+	r := runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.errOut)
+	}
+	report := readReport(t, r)
+	want := map[string][4]string{ // owner name, email, type, status
+		"key_EXAMPLE_USER":   {"Example Person", "person@example.com", "user", "active"},
+		"key_EXAMPLE_BOT":    {"example-bot", "", "service_account", "active"},
+		"key_EXAMPLE_INLINE": {"Former Person", "former@example.com", "user", "former"},
+		"key_EXAMPLE_ADMIN":  {"Admin Person", "admin@example.com", "user", "active"},
+	}
+	for id, w := range want {
+		p, ok := ownerOf(report, id)
+		if got := [4]string{p.Name, p.Email, p.Type, p.Status}; !ok || got != w || p.OrgID != "org-EXAMPLE" {
+			t.Errorf("%s: owner %+v, want %v", id, p, w)
+		}
+	}
+	if _, ok := ownerOf(report, "key_EXAMPLE_LEFT"); ok {
+		t.Error("an owner no list names should have no principal")
+	}
+	// Every user is listed, owner or not.
+	if !slices.ContainsFunc(report.Principals, func(p model.Principal) bool { return p.ID == "user-EXAMPLE-2" }) {
+		t.Errorf("principals lack a user who owns no key: %+v", report.Principals)
+	}
+	if !slices.Contains(report.Coverage.Gaps, "1 key has an owner who is not a known user or service account: the owner ID is shown") {
+		t.Errorf("no unresolved-owner gap: %v", report.Coverage.Gaps)
+	}
+	for _, req := range s.Requests() {
+		if strings.Contains(req, "proj_EXAMPLE_B/service_accounts") {
+			t.Errorf("listed service accounts of an archived project: %s", req)
+		}
+	}
+
+	text := runOpenAI(t, s, t.TempDir(), testopenai.Key)
+	for _, want := range []string{"OWNER", "person@example.com", "example-bot", "user-EXAMPLE-GONE"} {
+		if !strings.Contains(text.out, want) {
+			t.Errorf("output lacks %q:\n%s", want, text.out)
+		}
+	}
+}
+
+func TestOpenAIOwnerListsRefused(t *testing.T) {
+	s := exampleOwners(t)
+	s.Fail["/v1/organization/users"] = []int{http.StatusForbidden}
+	s.Fail["/v1/organization/projects/proj_EXAMPLE_A/service_accounts"] = []int{http.StatusForbidden}
+	r := runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.errOut)
+	}
+	report := readReport(t, r)
+	// Only the owner the key listing names is known, and its status is not.
+	if len(report.Principals) != 1 {
+		t.Fatalf("principals: %+v", report.Principals)
+	}
+	if p := report.Principals[0]; p.ID != "user-EXAMPLE-FORMER" || p.Name != "Former Person" || p.Status != "" {
+		t.Errorf("principal: %+v", p)
+	}
+	gaps := strings.Join(report.Coverage.Gaps, "\n")
+	for _, want := range []string{"organization users are unavailable", "service accounts are unavailable"} {
+		if !strings.Contains(gaps, want) {
+			t.Errorf("gaps lack %q: %v", want, report.Coverage.Gaps)
+		}
+	}
+	if strings.Contains(gaps, "not a known user") {
+		t.Errorf("owners were reported missing though the lists could not be read: %v", report.Coverage.Gaps)
+	}
+
+	s.Fail["/v1/organization/users"] = []int{http.StatusBadRequest}
+	if r := runOpenAI(t, s, t.TempDir(), testopenai.Key); r.code != 1 || !strings.Contains(r.errOut, "users:") {
+		t.Errorf("other failure: %d %q", r.code, r.errOut)
+	}
+}
+
+func TestOpenAIOwnerNamesInline(t *testing.T) {
+	s := testopenai.New(t)
+	s.Projects = []map[string]any{{"id": "proj_EXAMPLE", "name": "example-project", "status": "active"}}
+	s.Users = []map[string]any{{"id": "user-EXAMPLE", "name": "Example Person", "email": "person@example.com", "role": "owner"}}
+	s.ProjectKeys["proj_EXAMPLE"] = []map[string]any{
+		projectKey("key_EXAMPLE", map[string]any{"owner": map[string]any{
+			"type": "user", "user": map[string]any{"id": "user-EXAMPLE", "name": "Example Person", "email": "person@example.com"},
+		}}),
+		projectKey("key_EXAMPLE_BOT", map[string]any{"owner": map[string]any{
+			"type": "service_account", "service_account": map[string]any{"id": "svc_EXAMPLE", "name": "example-bot"},
+		}}),
+	}
+	report := readReport(t, runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json"))
+	for _, id := range []string{"key_EXAMPLE", "key_EXAMPLE_BOT"} {
+		if p, ok := ownerOf(report, id); !ok || p.Name == "" {
+			t.Errorf("%s: owner not named: %+v", id, p)
+		}
+	}
+	for _, req := range s.Requests() {
+		if strings.Contains(req, "/service_accounts") {
+			t.Errorf("listed service accounts though the key listing named every owner: %s", req)
+		}
+	}
+}
+
+// An owner missing from the user list is still named by what a key list says.
+func TestOpenAIDepartedOwners(t *testing.T) {
+	s := testopenai.New(t)
+	s.Projects = []map[string]any{{"id": "proj_EXAMPLE", "name": "example-project", "status": "active"}}
+	s.AdminKeys = []map[string]any{adminKey("key_EXAMPLE_ADMIN", map[string]any{
+		"owner": map[string]any{"type": "user", "id": "user-EXAMPLE-GONE", "name": "Gone Person"},
+	})}
+	s.ProjectKeys["proj_EXAMPLE"] = []map[string]any{projectKey("key_EXAMPLE_MAIL", map[string]any{
+		"owner": map[string]any{"type": "user", "user": map[string]any{"id": "user-EXAMPLE-MAIL", "email": "mail@example.com"}},
+	})}
+	report := readReport(t, runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json"))
+	for id, want := range map[string][2]string{
+		"key_EXAMPLE_ADMIN": {"Gone Person", ""},
+		"key_EXAMPLE_MAIL":  {"", "mail@example.com"},
+	} {
+		p, ok := ownerOf(report, id)
+		if got := [2]string{p.Name, p.Email}; !ok || got != want || p.Status != "former" {
+			t.Errorf("%s: owner %+v, want %v", id, p, want)
+		}
+	}
+}

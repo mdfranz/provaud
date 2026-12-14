@@ -123,6 +123,9 @@ func writeText(w io.Writer, r model.Report) error {
 			header = pick(header, columns)
 			container = "PROJECT"
 		}
+		if openAI {
+			header = slices.Insert(header, 2, "OWNER")
+		}
 		if showWorkspace {
 			header = slices.Insert(header, 2, container)
 		}
@@ -130,6 +133,10 @@ func writeText(w io.Writer, r model.Report) error {
 			header = slices.Insert(header, 2, "CLASS")
 		}
 		fmt.Fprintln(t, strings.Join(header, "\t"))
+		principals := map[string]model.Principal{}
+		for _, p := range r.Principals {
+			principals[p.ID] = p
+		}
 		for _, k := range r.Keys {
 			row := keyRow(k, r.GeneratedAt)
 			workspace := k.ContainerName
@@ -158,6 +165,9 @@ func writeText(w io.Writer, r model.Report) error {
 						workspace = "(unknown)"
 					}
 				}
+			}
+			if openAI {
+				row = slices.Insert(row, 2, sanitize.Text(ownerLabel(k.Key, principals), nameWidth))
 			}
 			if showWorkspace {
 				row = slices.Insert(row, 2, sanitize.Text(workspace, nameWidth))
@@ -287,6 +297,18 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 		risk, sanitize.Text(k.Name, nameWidth), k.Status, fmt.Sprintf("%dd", int(now.Sub(k.CreatedAt).Hours()/24)),
 		lastUsed, expires, limit, fmt.Sprintf("$%.2f", usage), checks,
 	}
+}
+
+// ownerLabel names a key's owner as specifically as the report's principals
+// allow, falling back to the owner ID.
+func ownerLabel(k model.Key, principals map[string]model.Principal) string {
+	p := principals[k.OwnerID]
+	for _, s := range []string{p.Email, p.Name, k.OwnerID} {
+		if s != "" {
+			return s
+		}
+	}
+	return "-"
 }
 
 func ago(d time.Duration) string {

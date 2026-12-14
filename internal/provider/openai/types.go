@@ -15,7 +15,9 @@ type Project struct {
 
 // Principal is a user or service account.
 type Principal struct {
-	ID string `json:"id"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
 }
 
 // ProjectKeyOwner wraps the principal that owns a project key.
@@ -42,6 +44,7 @@ type ProjectKey struct {
 type AdminKeyOwner struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // AdminKey is an entry in the Admin API key list. The list also returns
@@ -54,4 +57,19 @@ type AdminKey struct {
 	LastUsedAt    *int64         `json:"last_used_at"`
 	ExpiresAt     *int64         `json:"expires_at"`
 	Owner         *AdminKeyOwner `json:"owner"`
+}
+
+// User is an organization member.
+type User struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Role  string `json:"role"`
+}
+
+// ServiceAccount is a project's non-human principal.
+type ServiceAccount struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
 }

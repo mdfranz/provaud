@@ -61,10 +61,10 @@ The Anthropic and OpenAI reports also have posture findings about the audit key,
 - A workspace-scoped OpenRouter key covers only its own workspace; the report says `PARTIAL COVERAGE`. Use an organization-scoped key to cover every workspace.
 - Personal and organization accounts need separate runs. Give each its own `--state-dir`.
 - OpenRouter does not list management keys and has no audit log.
-- OpenAI audit logs, spend limits, members and service accounts are not read yet. Keys whose owner or redacted value OpenAI no longer retains are not listed.
+- OpenAI audit logs and spend limits are not read yet. Members and service accounts are read only to name key owners (the `principals` list in `--json`), not checked. Keys whose owner or redacted value OpenAI no longer retains are not listed.
 - Keys created and deleted between two runs are missed.
 
-Reports contain key names, IDs and masked hints. Do not paste them into issues or pull requests.
+Reports contain key names, IDs, masked hints, and the names and emails of people. Do not paste them into issues or pull requests.
 
 ## Development
 

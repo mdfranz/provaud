@@ -20,7 +20,10 @@ type Server struct {
 	Projects    []map[string]any
 	ProjectKeys map[string][]map[string]any
 	AdminKeys   []map[string]any
-	PageSize    int
+	Users       []map[string]any
+	// ServiceAccounts maps a project ID to its service accounts.
+	ServiceAccounts map[string][]map[string]any
+	PageSize        int
 	// Broken omits has_more ("has_more") or repeats one cursor ("cursor").
 	Broken string
 	// Fail maps a path to the statuses answered, in order, before succeeding.
@@ -35,7 +38,7 @@ type Server struct {
 // New starts a server that is closed when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{OrgID: "org-EXAMPLE", PageSize: 100, ProjectKeys: map[string][]map[string]any{}, Fail: map[string][]int{}}
+	s := &Server{OrgID: "org-EXAMPLE", PageSize: 100, ProjectKeys: map[string][]map[string]any{}, ServiceAccounts: map[string][]map[string]any{}, Fail: map[string][]int{}}
 	hs := httptest.NewServer(s)
 	t.Cleanup(hs.Close)
 	s.URL = hs.URL
@@ -65,8 +68,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	projectID, isKeys := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/organization/projects/"), "/api_keys")
+	projectPath := strings.TrimPrefix(r.URL.Path, "/v1/organization/projects/")
+	projectID, isKeys := strings.CutSuffix(projectPath, "/api_keys")
+	accountsOf, isAccounts := strings.CutSuffix(projectPath, "/service_accounts")
 	switch {
+	case isAccounts && s.archived(accountsOf):
+		archivedProject(w, accountsOf)
+	case isAccounts:
+		s.page(w, r, s.ServiceAccounts[accountsOf])
+	case r.URL.Path == "/v1/organization/users":
+		s.page(w, r, s.Users)
 	case r.URL.Path == "/v1/organization":
 		reply(w, map[string]any{"object": "organization", "id": s.OrgID, "name": "example-org"})
 	case r.URL.Path == "/v1/organization/projects" && q.Get("include_archived") == "true":
@@ -93,6 +104,14 @@ func (s *Server) archived(projectID string) bool {
 		}
 	}
 	return false
+}
+
+// archivedProject answers as the real API does for an archived project.
+func archivedProject(w http.ResponseWriter, projectID string) {
+	w.WriteHeader(http.StatusBadRequest)
+	reply(w, map[string]any{"error": map[string]any{
+		"message": "Project '" + projectID + "' is archived. You can only list API keys for an active project.",
+	}})
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request, items []map[string]any) {
