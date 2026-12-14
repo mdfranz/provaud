@@ -8,9 +8,9 @@ Needs Go 1.26.12 or later (older versions download it automatically), a C compil
 
 ### OpenRouter
 
-Create a [management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys). Where you create it sets its scope, so for every workspace use the [organization's Management keys page](https://openrouter.ai/settings/management-keys). A key made on a workspace's **Keys** → **Management keys** tab (shown below) covers only that workspace.
+Create a [management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys). Where you create it sets its scope, so for every workspace use the [organization's Management keys page](https://openrouter.ai/settings/management-keys). A key made on a workspace's **Keys** → **Management keys** tab covers only that workspace. The organization page lists both, with a **Scope** column.
 
-<img src="docs/images/openrouter-management-keys.png" alt="A workspace's Keys page, Management keys tab, with the New management key button and the Access level column" width="800">
+<img src="docs/images/openrouter-management-keys.png" alt="OpenRouter Organization management keys page, showing Organization and Workspace scopes" width="600">
 
 | Option | Choices |
 | :--- | :--- |
