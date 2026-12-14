@@ -77,7 +77,7 @@ func openAIPrincipals(ctx context.Context, c *openai.Client, meta provider.Targe
 	}
 	if needAccounts {
 		for _, p := range projects {
-			if p.Status == projectArchived {
+			if p.Archived() {
 				continue
 			}
 			accounts, err := c.ServiceAccounts(ctx, p.ID)

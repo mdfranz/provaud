@@ -11,6 +11,7 @@ import (
 
 	"github.com/mdfranz/provaud/internal/app"
 	"github.com/mdfranz/provaud/internal/model"
+	"github.com/mdfranz/provaud/internal/provider"
 	"github.com/mdfranz/provaud/internal/provider/openai"
 	"github.com/mdfranz/provaud/internal/testopenai"
 )
@@ -496,5 +497,19 @@ func TestOpenAIContainers(t *testing.T) {
 		if got := row(name); got != want {
 			t.Errorf("project row %q, want %q:\n%s", got, want, text.out)
 		}
+	}
+}
+
+// The fixture's archived project has a status but no archived_at. It must not
+// read as an empty active project.
+func TestOpenAIArchivedByStatusOnly(t *testing.T) {
+	p := openai.Project{Status: "archived"}
+	c := openai.Containers(provider.TargetMeta{}, []openai.Project{p})
+	var out bytes.Buffer
+	if err := writeContainers(&out, model.Report{Provider: "openai", Containers: c}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "archived") || !strings.Contains(out.String(), "not listed") {
+		t.Errorf("table:\n%s", out.String())
 	}
 }

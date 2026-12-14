@@ -24,7 +24,7 @@ func Containers(meta provider.TargetMeta, projects []Project) []model.Container 
 	for _, p := range projects {
 		c := model.Container{
 			Target: meta.Target, Provider: meta.Provider, OrgID: meta.OrgID,
-			ID: p.ID, Name: p.Name,
+			ID: p.ID, Name: p.Name, Archived: p.Archived(),
 		}
 		if p.CreatedAt > 0 {
 			t := time.Unix(p.CreatedAt, 0).UTC()
@@ -40,3 +40,7 @@ func Containers(meta provider.TargetMeta, projects []Project) []model.Container 
 }
 
 var _ provider.ContainerLister = (*Client)(nil)
+
+// Archived reports whether the project is archived, by its status or its
+// archive time.
+func (p Project) Archived() bool { return p.Status == "archived" || p.ArchivedAt != nil }

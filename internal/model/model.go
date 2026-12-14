@@ -194,6 +194,9 @@ type Container struct {
 	IsDefault  bool       `json:"is_default"`
 	CreatedAt  *time.Time `json:"created_at,omitempty"`
 	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	// Archived is set by providers that report archival as a status, which
+	// may come without a time.
+	Archived bool `json:"archived,omitempty"`
 }
 
 // Principal is a normalized organization user or service account.

@@ -374,8 +374,8 @@ func writeContainers(b *bytes.Buffer, r model.Report) error {
 	}
 	containers := slices.Clone(r.Containers)
 	slices.SortStableFunc(containers, func(a, b model.Container) int {
-		if (a.ArchivedAt != nil) != (b.ArchivedAt != nil) {
-			if a.ArchivedAt == nil {
+		if isArchived(a) != isArchived(b) {
+			if !isArchived(a) {
 				return -1
 			}
 			return 1
@@ -387,7 +387,7 @@ func writeContainers(b *bytes.Buffer, r model.Report) error {
 	fmt.Fprintln(t, "  NAME\tSTATUS\tKEYS")
 	for _, c := range containers {
 		status, count := "active", strconv.Itoa(keys[c.ID])
-		if c.ArchivedAt != nil {
+		if isArchived(c) {
 			status = "archived"
 			if r.Provider == "openai" {
 				count = "not listed"
@@ -400,3 +400,5 @@ func writeContainers(b *bytes.Buffer, r model.Report) error {
 	}
 	return t.Flush()
 }
+
+func isArchived(c model.Container) bool { return c.Archived || c.ArchivedAt != nil }
