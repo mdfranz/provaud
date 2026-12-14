@@ -8,9 +8,27 @@ Needs Go 1.26.12 or later (older versions download it automatically), a C compil
 
 ### OpenRouter
 
-Create a [management key](https://openrouter.ai/settings/management-keys) with **Read Only** access to API keys and Workspaces.
+Create a [management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys). Where you create it sets its scope, so for every workspace use the [organization's Management keys page](https://openrouter.ai/settings/management-keys). A key made on a workspace's **Keys** → **Management keys** tab (shown below) covers only that workspace.
 
-<img src="docs/images/openrouter-management-keys.png" alt="OpenRouter Keys page, Management keys tab, with the New management key button" width="800">
+<img src="docs/images/openrouter-management-keys.png" alt="A workspace's Keys page, Management keys tab, with the New management key button and the Access level column" width="800">
+
+| Option | Choices |
+| :--- | :--- |
+| Name | Free text |
+| Expiration | Chosen at creation; set one |
+| Access level | **Read/write**, **Read only** (all reads the scope allows) or **Custom** (per resource: **Read Only**, **Read & Write** where offered, or **None**) |
+
+Choose **Read only**. For less access, choose **Custom** and grant **Read Only** on:
+
+| Resource | Without it |
+| :--- | :--- |
+| API keys | Required |
+| Workspaces | Only one workspace is covered (`PARTIAL COVERAGE`), and no workspace settings |
+| Workspace members | No members or admin count |
+| Budgets | No budget check |
+| Organization members (organization keys only) | Users show as IDs, without names or emails |
+
+Organization keys need an organization admin; workspace keys need a workspace or organization admin. Access level, scope and expiration cannot be changed later: create a new key and delete the old one.
 
 ```bash
 export OPENROUTER_MANAGEMENT_KEY=...
@@ -19,9 +37,19 @@ go run ./cmd/provaud audit openrouter
 
 ### Anthropic
 
-Set a Console [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys) (`sk-ant-admin01-...`). `provaud` only sends `GET` requests, but the key itself is **not read-only**, so give it a short expiry.
+Create a Console [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys) (`sk-ant-admin01-...`) on the [Admin keys](https://platform.claude.com/keys/admin-keys) page.
 
 <img src="docs/images/anthropic-keys.png" alt="Claude Console Keys menu, with Admin keys below API keys" width="800">
+
+| Option | Choices |
+| :--- | :--- |
+| Name | Free text |
+| [Expiration](https://platform.claude.com/docs/en/manage-claude/api-keys#key-expiration) | 3 hours, 1 day, 7 days, 30 days, a custom date, or **Never** (an organization policy can cap this). Cannot be changed later |
+| Permissions | **None to choose** |
+
+`provaud` only sends `GET` requests, but the key itself is **not read-only**: it can manage members, invites, workspaces and API keys. Give it a short expiry. If the Safety Cases API is available to your organization, the key can also read flagged messages and respond to cases.
+
+You need the admin role in an organization; individual accounts cannot create Admin keys.
 
 ```bash
 export ANTHROPIC_ADMIN_KEY=...
@@ -30,9 +58,17 @@ go run ./cmd/provaud audit anthropic
 
 ### OpenAI
 
-Set an [Admin API key](https://platform.openai.com/settings/organization/admin-keys) (`sk-admin-...`). Only organization owners can create one. Give it read-only permissions and a short expiry; `provaud` only sends `GET` requests but cannot check what the key may do.
+Create an [Admin API key](https://platform.openai.com/settings/organization/admin-keys) (`sk-admin-...`): **Create new admin key**.
 
 <img src="docs/images/openai-admin-keys.png" alt="OpenAI organization settings menu, with Admin keys" width="240">
+
+| Option | Choices |
+| :--- | :--- |
+| Name | Free text |
+| Permissions | Chosen at creation; pick read-only access |
+| Expiration | Set one. The [API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/admin_api_keys) allows up to 365 days, or none |
+
+Only organization owners can create one. `provaud` only sends `GET` requests but cannot check what the key may do. OpenAI documents no way to edit a key's permissions or expiry, so to change them, create a new key and delete the old one.
 
 ```bash
 export OPENAI_ADMIN_KEY=...
