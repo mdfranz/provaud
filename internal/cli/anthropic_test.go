@@ -371,3 +371,116 @@ func TestAnthropicPartialCost(t *testing.T) {
 		t.Errorf("cost column shown:\n%s", r.out)
 	}
 }
+
+func TestAnthropicOrgGovernanceAndOrphanChecks(t *testing.T) {
+	s := testanthropic.New(t)
+	s.PageSize = 1
+	s.Workspaces = []map[string]any{
+		{"id": "wrkspc_PROD", "type": "workspace", "name": "Prod Workspace", "created_at": "2026-01-01T00:00:00Z", "archived_at": nil},
+		{"id": "wrkspc_RES", "type": "workspace", "name": "Research Workspace", "created_at": "2026-01-02T00:00:00Z", "archived_at": nil},
+	}
+	s.DefaultWorkspace = map[string]any{
+		"id": "wrkspc_DEFAULT", "type": "workspace", "name": "default", "created_at": "2026-01-01T00:00:00Z", "archived_at": nil,
+	}
+	s.Users = []map[string]any{
+		{"id": "user_ADMIN1", "type": "user", "email": "admin1@example.com", "name": "Admin One", "role": "admin", "added_at": "2026-01-01T00:00:00Z"},
+		{"id": "user_ADMIN2", "type": "user", "email": "admin2@example.com", "name": "Admin Two", "role": "admin", "added_at": "2026-01-02T00:00:00Z"},
+		{"id": "user_ADMIN3", "type": "user", "email": "admin3@example.com", "name": "Admin Three", "role": "admin", "added_at": "2026-01-03T00:00:00Z"},
+		{"id": "user_ADMIN4", "type": "user", "email": "admin4@example.com", "name": "Admin Four", "role": "admin", "added_at": "2026-01-04T00:00:00Z"},
+	}
+	s.Invites = []map[string]any{
+		{"id": "inv_STALE_ADMIN", "type": "invite", "email": "pending@example.com", "role": "admin", "status": "pending", "invited_at": "2026-11-15T00:00:00Z", "expires_at": "2026-12-06T00:00:00Z", "accepted_at": nil},
+		{"id": "inv_FRESH", "type": "invite", "email": "fresh@example.com", "role": "developer", "status": "pending", "invited_at": "2026-11-29T00:00:00Z", "expires_at": "2026-12-20T00:00:00Z", "accepted_at": nil},
+	}
+	s.OrgRateLimits = []map[string]any{
+		{"id": "rl_ORG", "type": "rate_limit", "group_type": "tier", "models": []string{"claude-example"}, "limits": []map[string]any{{"type": "requests_per_minute", "value": 500}}},
+	}
+	s.WorkspaceRateLimits["wrkspc_PROD"] = []map[string]any{
+		{"rate_limit_id": "rl_PROD", "workspace_id": "wrkspc_PROD", "type": "workspace_rate_limit", "group_type": "tier", "models": []string{"claude-example"}, "limits": []map[string]any{{"type": "requests_per_minute", "value": 100, "org_limit": 500, "source": map[string]any{"type": "workspace"}}}},
+	}
+	s.Keys = []map[string]any{
+		exampleKey("key_PERSONAL_ORPHAN", "personal-orphan", "active", map[string]any{
+			"created_at": "2026-11-25T00:00:00Z",
+			"created_by": map[string]any{"type": "user", "id": "user_DEPARTED"},
+			"principal":  map[string]any{"type": "user_actor", "user_id": "user_DEPARTED"},
+			"scope":      map[string]any{"type": "workspace", "workspace_id": "wrkspc_PROD"},
+		}),
+		exampleKey("key_WS_ORPHAN_DEFAULT", "ws-orphan-default", "active", map[string]any{
+			"created_at": "2026-11-25T00:00:00Z",
+			"created_by": map[string]any{"type": "user", "id": "user_DEPARTED"},
+			"principal":  nil,
+			"scope":      map[string]any{"type": "workspace", "workspace_id": "wrkspc_DEFAULT"},
+		}),
+		exampleKey("key_SA_ORPHAN", "sa-orphan", "active", map[string]any{
+			"created_at": "2026-11-25T00:00:00Z",
+			"created_by": map[string]any{"type": "user", "id": "user_DEPARTED"},
+			"principal":  map[string]any{"type": "service_account_actor", "service_account_id": "svac_EXAMPLE"},
+			"scope":      map[string]any{"type": "workspace", "workspace_id": "wrkspc_RES"},
+		}),
+	}
+
+	report := auditJSON(t, s)
+	if len(report.Containers) != 3 || len(report.Principals) != 4 || len(report.Invites) != 2 || len(report.SpendControls) != 2 {
+		t.Fatalf("org inventory counts: containers=%d principals=%d invites=%d controls=%d",
+			len(report.Containers), len(report.Principals), len(report.Invites), len(report.SpendControls))
+	}
+	if !report.Containers[2].IsDefault || report.Containers[0].IsDefault {
+		t.Errorf("default workspace flag: %+v", report.Containers)
+	}
+	gotChecks := checksByName(report)
+	if !slices.Equal(gotChecks["key_PERSONAL_ORPHAN"], []string{"orphaned"}) {
+		t.Errorf("personal orphan checks: %v", gotChecks["key_PERSONAL_ORPHAN"])
+	}
+	if !slices.Equal(gotChecks["key_WS_ORPHAN_DEFAULT"], []string{"orphaned", "default-workspace"}) {
+		t.Errorf("workspace orphan/default checks: %v", gotChecks["key_WS_ORPHAN_DEFAULT"])
+	}
+	if !slices.Equal(gotChecks["key_SA_ORPHAN"], []string{"orphaned"}) {
+		t.Errorf("service account orphan checks: %v", gotChecks["key_SA_ORPHAN"])
+	}
+	for _, k := range report.Keys {
+		if k.ID == "key_PERSONAL_ORPHAN" && k.ContainerName != "Prod Workspace" {
+			t.Errorf("container name = %q, want Prod Workspace", k.ContainerName)
+		}
+		if k.ID == "key_WS_ORPHAN_DEFAULT" && k.Findings[0].Severity != model.High {
+			t.Errorf("workspace orphan severity = %s, want high", k.Findings[0].Severity)
+		}
+		if k.ID == "key_PERSONAL_ORPHAN" && k.Findings[0].Severity != model.Medium {
+			t.Errorf("personal orphan severity = %s, want medium", k.Findings[0].Severity)
+		}
+	}
+	if len(report.OrgFindings) != 2 || report.OrgFindings[0].Check != "excess-admins" || report.OrgFindings[1].Check != "stale-invite" {
+		t.Fatalf("org findings: %+v", report.OrgFindings)
+	}
+
+	txt := runAnthropic(t, s, t.TempDir())
+	if txt.code != 0 {
+		t.Fatalf("text exit %d: %s", txt.code, txt.errOut)
+	}
+	for _, want := range []string{"Prod Workspace", "orphaned", "default-workspace", "Organization findings:", "excess-admins", "stale-invite"} {
+		if !strings.Contains(txt.out, want) {
+			t.Errorf("text output missing %q:\n%s", want, txt.out)
+		}
+	}
+}
+
+func TestAnthropicOrgEndpoints403DegradesToGaps(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Keys = []map[string]any{exampleKey("key_EXAMPLE", "example", "active", nil)}
+	s.Fail["/v1/organizations/workspaces"] = []int{http.StatusForbidden}
+	s.Fail["/v1/organizations/users"] = []int{http.StatusForbidden}
+	s.Fail["/v1/organizations/invites"] = []int{http.StatusForbidden}
+	s.Fail["/v1/organizations/rate_limits"] = []int{http.StatusForbidden}
+
+	report := auditJSON(t, s)
+	gaps := strings.Join(report.Coverage.Gaps, "\n")
+	for _, want := range []string{
+		"workspaces are unavailable",
+		"organization users are unavailable",
+		"organization invites are unavailable",
+		"rate limits are unavailable",
+	} {
+		if !strings.Contains(gaps, want) {
+			t.Errorf("gaps missing %q: %s", want, gaps)
+		}
+	}
+}

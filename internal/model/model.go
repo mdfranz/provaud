@@ -48,6 +48,7 @@ type Key struct {
 	ContainerID    string     `json:"container_id,omitempty"`
 	ContainerName  string     `json:"container_name,omitempty"`
 	CreatedBy      string     `json:"created_by,omitempty"`
+	CreatedByType  string     `json:"created_by_type,omitempty"`
 	OwnerID        string     `json:"owner_id,omitempty"`
 	OwnerType      string     `json:"owner_type,omitempty"`
 	Status         string     `json:"status"`
@@ -183,18 +184,84 @@ type Posture struct {
 	Findings           []Finding `json:"findings"`
 }
 
+// Container is a normalized workspace or project.
+type Container struct {
+	Target     string     `json:"target"`
+	Provider   string     `json:"provider"`
+	OrgID      string     `json:"org_id,omitempty"`
+	ID         string     `json:"container_id"`
+	Name       string     `json:"name"`
+	IsDefault  bool       `json:"is_default"`
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+}
+
+// Principal is a normalized organization user or service account.
+type Principal struct {
+	Target   string     `json:"target"`
+	Provider string     `json:"provider"`
+	OrgID    string     `json:"org_id,omitempty"`
+	ID       string     `json:"principal_id"`
+	Type     string     `json:"principal_type"`
+	Email    string     `json:"email,omitempty"`
+	Name     string     `json:"name,omitempty"`
+	Role     string     `json:"role,omitempty"`
+	Status   string     `json:"status,omitempty"`
+	AddedAt  *time.Time `json:"added_at,omitempty"`
+}
+
+// Invite is a normalized pending, accepted, or expired organization invitation.
+type Invite struct {
+	Target     string     `json:"target"`
+	Provider   string     `json:"provider"`
+	OrgID      string     `json:"org_id,omitempty"`
+	ID         string     `json:"invite_id"`
+	Email      string     `json:"email,omitempty"`
+	Role       string     `json:"role,omitempty"`
+	Status     string     `json:"status"`
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	AcceptedAt *time.Time `json:"accepted_at,omitempty"`
+}
+
+// RateLimitEntry is one rate-limit value within a spend control.
+type RateLimitEntry struct {
+	Type     string `json:"type"`
+	Value    int64  `json:"value"`
+	OrgLimit *int64 `json:"org_limit,omitempty"`
+	Source   string `json:"source,omitempty"`
+}
+
+// SpendControl is a normalized rate-limit or spend-control rule.
+type SpendControl struct {
+	Target     string           `json:"target"`
+	Provider   string           `json:"provider"`
+	OrgID      string           `json:"org_id,omitempty"`
+	ID         string           `json:"control_id,omitempty"`
+	ScopeLevel string           `json:"scope_level"`
+	ScopeID    string           `json:"scope_id,omitempty"`
+	GroupType  string           `json:"group_type,omitempty"`
+	Models     []string         `json:"models,omitempty"`
+	RateLimits []RateLimitEntry `json:"rate_limits,omitempty"`
+}
+
 // Report is the result of auditing one target.
 type Report struct {
-	Target      string        `json:"target"`
-	Provider    string        `json:"provider"`
-	OrgID       string        `json:"org_id,omitempty"`
-	GeneratedAt time.Time     `json:"generated_at"`
-	Thresholds  Thresholds    `json:"thresholds"`
-	Coverage    Coverage      `json:"coverage"`
-	Keys        []AuditedKey  `json:"keys"`
-	Changes     *SnapshotDiff `json:"changes,omitempty"`
-	Posture     *Posture      `json:"posture,omitempty"`
-	Usage       *UsageWindow  `json:"usage_window,omitempty"`
+	Target        string         `json:"target"`
+	Provider      string         `json:"provider"`
+	OrgID         string         `json:"org_id,omitempty"`
+	GeneratedAt   time.Time      `json:"generated_at"`
+	Thresholds    Thresholds     `json:"thresholds"`
+	Coverage      Coverage       `json:"coverage"`
+	Keys          []AuditedKey   `json:"keys"`
+	Containers    []Container    `json:"containers,omitempty"`
+	Principals    []Principal    `json:"principals,omitempty"`
+	Invites       []Invite       `json:"invites,omitempty"`
+	SpendControls []SpendControl `json:"spend_controls,omitempty"`
+	OrgFindings   []Finding      `json:"org_findings,omitempty"`
+	Changes       *SnapshotDiff  `json:"changes,omitempty"`
+	Posture       *Posture       `json:"posture,omitempty"`
+	Usage         *UsageWindow   `json:"usage_window,omitempty"`
 }
 
 // TargetResult is the outcome of auditing one target in a multi-target run.

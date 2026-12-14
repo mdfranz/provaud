@@ -176,11 +176,17 @@ func TestStateDBAnthropicOrgIDAndFailure(t *testing.T) {
 	}
 	// The 90-day usage and cost history takes three spans each.
 	want := map[string]int{
-		"/v1/organizations/me":                  1,
-		"/v1/organizations/compliance_settings": 1,
-		"/v1/organizations/api_keys":            1,
-		"/v1/organizations/analytics/usage":     3,
-		"/v1/organizations/analytics/cost":      3,
+		"/v1/organizations/me":                                    1,
+		"/v1/organizations/compliance_settings":                   1,
+		"/v1/organizations/api_keys":                              1,
+		"/v1/organizations/workspaces":                            2,
+		"/v1/organizations/users":                                 1,
+		"/v1/organizations/invites":                               1,
+		"/v1/organizations/rate_limits":                           1,
+		"/v1/organizations/workspaces/wrkspc_EXAMPLE/rate_limits": 1,
+		"/v1/organizations/workspaces/wrkspc_DEFAULT/rate_limits": 1,
+		"/v1/organizations/analytics/usage":                       3,
+		"/v1/organizations/analytics/cost":                        3,
 	}
 	if !maps.Equal(paths, want) {
 		t.Fatalf("first run requests by path = %v, want %v", paths, want)

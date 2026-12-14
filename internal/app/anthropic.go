@@ -11,6 +11,7 @@ import (
 
 	"github.com/mdfranz/provaud/internal/config"
 	"github.com/mdfranz/provaud/internal/model"
+	"github.com/mdfranz/provaud/internal/provider"
 	"github.com/mdfranz/provaud/internal/provider/anthropic"
 	"github.com/mdfranz/provaud/internal/store"
 )
@@ -75,18 +76,24 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 	if err != nil {
 		return model.Report{}, err
 	}
+	meta := provider.TargetMeta{Target: t.Name, Provider: t.Provider, OrgID: org.ID}
+	orgData, err := collectAnthropicOrg(ctx, c, meta)
+	if err != nil {
+		return model.Report{}, err
+	}
 
 	now := time.Now
 	if o.Now != nil {
 		now = o.Now
 	}
 	at := now().UTC()
-	normalized := normalizeAnthropic(t, org.ID, keys, at)
+	normalized := normalizeAnthropic(t, org.ID, keys, orgData.ctx.workspaceNames, at)
 	window, usageGaps, reason, err := applyUsage(ctx, c, normalized, th.StaleDays, at)
 	if err != nil {
 		return model.Report{}, err
 	}
 	gaps := slices.Clone(anthropicGaps)
+	gaps = append(gaps, orgData.gaps...)
 	// staleAsOf is when the data can show a key was idle for the whole
 	// threshold, or zero if it cannot.
 	var staleAsOf time.Time
@@ -104,6 +111,11 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 		gaps = append(gaps, usageGaps...)
 	}
 	ids := []string{}
+	for _, ws := range orgData.containers {
+		if ws.ID != "" && !slices.Contains(ids, ws.ID) {
+			ids = append(ids, ws.ID)
+		}
+	}
 	for _, k := range normalized {
 		if k.ContainerID != "" && !slices.Contains(ids, k.ContainerID) {
 			ids = append(ids, k.ContainerID)
@@ -112,10 +124,15 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 	slices.Sort(ids)
 	report := model.Report{
 		Target: t.Name, Provider: t.Provider, OrgID: org.ID, GeneratedAt: at, Thresholds: th,
-		Coverage: model.Coverage{Gaps: gaps, WorkspaceIDs: ids},
-		Keys:     audit(normalized, anthropicChecker(staleAsOf), th, at),
-		Posture:  &posture,
-		Usage:    window,
+		Coverage:      model.Coverage{Gaps: gaps, WorkspaceIDs: ids},
+		Keys:          audit(normalized, anthropicChecker(staleAsOf, orgData.ctx), th, at),
+		Containers:    orgData.containers,
+		Principals:    orgData.principals,
+		Invites:       orgData.invites,
+		SpendControls: orgData.spendControls,
+		OrgFindings:   checkAnthropicOrg(orgData.principals, orgData.invites, at),
+		Posture:       &posture,
+		Usage:         window,
 	}
 	if o.StateDir != "" {
 		report.Changes, err = snapshot(ctx, o.StateDir, report, key)
@@ -160,17 +177,18 @@ func anthropicPosture(ctx context.Context, c *anthropic.Client) (model.Posture, 
 	return p, nil
 }
 
-func normalizeAnthropic(t config.Target, orgID string, keys []anthropic.Key, now time.Time) []model.Key {
+func normalizeAnthropic(t config.Target, orgID string, keys []anthropic.Key, wsNames map[string]string, now time.Time) []model.Key {
 	out := make([]model.Key, 0, len(keys))
 	for _, k := range keys {
 		n := model.Key{
 			Target: t.Name, Provider: t.Provider, OrgID: orgID, ID: k.ID, Name: k.Name, Hint: k.PartialKeyHint,
-			Class: "inference", ContainerID: k.Scope.WorkspaceID, Status: k.Status,
-			Disabled:  k.Status != model.StatusActive,
+			Class: "inference", ContainerID: k.Scope.WorkspaceID, ContainerName: wsNames[k.Scope.WorkspaceID],
+			Status: k.Status, Disabled: k.Status != model.StatusActive,
 			CreatedAt: k.CreatedAt, ExpiresAt: k.ExpiresAt, LastUsedSource: model.LastUsedUnavailable,
 		}
 		if k.CreatedBy != nil {
 			n.CreatedBy = k.CreatedBy.ID
+			n.CreatedByType = k.CreatedBy.Type
 		}
 		if p := k.Principal; p != nil {
 			switch p.Type {
@@ -191,7 +209,7 @@ func normalizeAnthropic(t config.Target, orgID string, keys []anthropic.Key, now
 // anthropicChecker returns the checks for one key. An unrecognized status is
 // checked as if the key were active. Staleness is judged as of staleAsOf, and
 // not at all if that is zero.
-func anthropicChecker(staleAsOf time.Time) checker {
+func anthropicChecker(staleAsOf time.Time, org anthropicOrgContext) checker {
 	return func(k model.Key, th model.Thresholds, now time.Time) []model.Finding {
 		f := []model.Finding{}
 		add := func(name string, sev model.Severity, detail string) {
@@ -239,6 +257,7 @@ func anthropicChecker(staleAsOf time.Time) checker {
 		if detail, old := tooOld(k, th, now); old {
 			add(CheckOld, model.Medium, detail)
 		}
+		f = append(f, checkAnthropicKeyOrg(k, org)...)
 		return f
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mdfranz/provaud/internal/provider"
 	"github.com/mdfranz/provaud/internal/secrets"
 	"github.com/mdfranz/provaud/internal/testanthropic"
 )
@@ -131,5 +132,67 @@ func TestErrorRedactsKey(t *testing.T) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden || strings.Contains(err.Error(), testanthropic.Key) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func TestOrgEndpointsPaginateAndNormalize(t *testing.T) {
+	s := testanthropic.New(t)
+	s.PageSize = 1
+	s.Workspaces = []map[string]any{
+		{"id": "wrkspc_EXAMPLE_1", "type": "workspace", "name": "Prod\x1bWS", "created_at": "2026-01-01T00:00:00Z", "archived_at": nil},
+		{"id": "wrkspc_EXAMPLE_2", "type": "workspace", "name": "Research WS", "created_at": "2026-01-02T00:00:00Z", "archived_at": nil},
+	}
+	s.DefaultWorkspace = map[string]any{
+		"id": "wrkspc_DEFAULT", "type": "workspace", "name": "default", "created_at": "2026-01-01T00:00:00Z", "archived_at": nil,
+	}
+	s.Users = []map[string]any{
+		{"id": "user_EXAMPLE_1", "type": "user", "email": "one@example.com", "name": "User One", "role": "admin", "added_at": "2026-01-01T00:00:00Z"},
+		{"id": "user_EXAMPLE_2", "type": "user", "email": "two@example.com", "name": "User Two", "role": "developer", "added_at": "2026-01-02T00:00:00Z"},
+	}
+	s.Invites = []map[string]any{
+		{"id": "inv_EXAMPLE_1", "type": "invite", "email": "inv1@example.com", "role": "admin", "status": "pending", "invited_at": "2026-11-01T00:00:00Z", "expires_at": "2026-11-22T00:00:00Z", "accepted_at": nil},
+		{"id": "inv_EXAMPLE_2", "type": "invite", "email": "inv2@example.com", "role": "user", "status": "accepted", "invited_at": "2026-11-02T00:00:00Z", "expires_at": "2026-11-23T00:00:00Z", "accepted_at": "2026-11-03T00:00:00Z"},
+	}
+	s.OrgRateLimits = []map[string]any{
+		{"id": "rl_ORG_1", "type": "rate_limit", "group_type": "tier", "models": []string{"claude-example"}, "limits": []map[string]any{{"type": "requests_per_minute", "value": 1000}}},
+		{"id": "rl_ORG_2", "type": "rate_limit", "group_type": "tier", "models": []string{"claude-example-2"}, "limits": []map[string]any{{"type": "tokens_per_minute", "value": 50000}}},
+	}
+	s.WorkspaceRateLimits["wrkspc_EXAMPLE_1"] = []map[string]any{
+		{"rate_limit_id": "rl_WS_1", "workspace_id": "wrkspc_EXAMPLE_1", "type": "workspace_rate_limit", "group_type": "tier", "models": []string{"claude-example"}, "limits": []map[string]any{{"type": "requests_per_minute", "value": 200, "org_limit": 1000, "source": map[string]any{"type": "workspace"}}}},
+	}
+
+	c := client(t, s.URL)
+	meta := provider.TargetMeta{Target: "anthropic", Provider: "anthropic", OrgID: "org_EXAMPLE"}
+	containers, err := c.ListContainers(context.Background(), meta)
+	if err != nil {
+		t.Fatalf("ListContainers: %v", err)
+	}
+	if len(containers) != 3 || containers[0].IsDefault || containers[1].IsDefault || !containers[2].IsDefault || containers[0].Name != "ProdWS" {
+		t.Fatalf("containers: %+v", containers)
+	}
+	principals, err := c.ListPrincipals(context.Background(), meta)
+	if err != nil || len(principals) != 2 || principals[0].Type != "user" || principals[0].Status != "active" {
+		t.Fatalf("principals: %+v, err=%v", principals, err)
+	}
+	invites, err := c.ListInvites(context.Background(), meta)
+	if err != nil || len(invites) != 2 || invites[0].Status != "pending" || invites[1].AcceptedAt == nil {
+		t.Fatalf("invites: %+v, err=%v", invites, err)
+	}
+	controls, err := c.ListSpendControls(context.Background(), meta, []string{"wrkspc_EXAMPLE_1"})
+	if err != nil {
+		t.Fatalf("ListSpendControls: %v", err)
+	}
+	if len(controls) != 3 || controls[0].ScopeLevel != "org" || controls[2].ScopeLevel != "container" || controls[2].RateLimits[0].Source != "workspace" {
+		t.Fatalf("spend controls: %+v", controls)
+	}
+}
+
+func TestRateLimitsRejectsRepeatingCursor(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"rl_1","type":"rate_limit","limits":[]}],"next_page":"same"}`))
+	}))
+	defer s.Close()
+	if _, err := client(t, s.URL).OrgRateLimits(context.Background()); err == nil {
+		t.Fatal("expected error for repeating next_page cursor")
 	}
 }
