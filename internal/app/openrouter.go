@@ -143,7 +143,7 @@ func AuditOpenRouter(ctx context.Context, t config.Target, th model.Thresholds, 
 	slices.Sort(coverage.WorkspaceIDs)
 	report := model.Report{
 		Target: t.Name, Provider: t.Provider, GeneratedAt: at, Thresholds: th, Coverage: coverage,
-		Keys:        audit(normalized, check, th, at),
+		Keys:        audit(normalized, openRouterChecker(orgData.members), th, at),
 		Containers:  orgData.containers,
 		Principals:  orgData.principals,
 		OrgFindings: orgData.findings,

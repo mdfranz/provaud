@@ -319,3 +319,38 @@ func TestExcessWorkspaceAdmins(t *testing.T) {
 		t.Errorf("findings: %+v", got.OrgFindings)
 	}
 }
+
+func TestKeyCreatorShownAndOrphaned(t *testing.T) {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a", "ws-b"}
+	s.Keys["ws-a"] = []string{"k1", "k2"}
+	s.Keys["ws-b"] = []string{"k3"}
+	s.Fields = map[string]map[string]any{
+		"k1": {"creator_user_id": "user-a"},
+		"k2": {"creator_user_id": "user-gone"},
+		"k3": {"creator_user_id": "user-a"},
+	}
+	s.Members["ws-a"] = []testrouter.Member{{UserID: "user-a", Role: "member"}}
+	// ws-b's members are refused, so its keys cannot be judged.
+	s.Forbidden = map[string]bool{"/workspaces/ws-b/members": true}
+	r := run(t, s, testrouter.Key, "--json")
+	var got model.Report
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	orphaned := map[string]bool{}
+	for _, k := range got.Keys {
+		for _, f := range k.Findings {
+			if f.Check == "orphaned" {
+				orphaned[k.Name] = true
+			}
+		}
+	}
+	if len(orphaned) != 1 || !orphaned["k2"] {
+		t.Errorf("orphaned keys: %v", orphaned)
+	}
+	text := run(t, s, testrouter.Key)
+	if !strings.Contains(text.out, "OWNER") || !strings.Contains(text.out, "user-gone") {
+		t.Errorf("text report lacks owner:\n%s", text.out)
+	}
+}

@@ -78,6 +78,7 @@ func writeText(w io.Writer, r model.Report) error {
 	}
 	anthropic := r.Provider == "anthropic"
 	openAI := r.Provider == "openai"
+	openRouter := r.Provider == "openrouter"
 	if anthropic {
 		stale := ""
 		if !r.Thresholds.NoStale {
@@ -124,7 +125,7 @@ func writeText(w io.Writer, r model.Report) error {
 			header = pick(header, columns)
 			container = "PROJECT"
 		}
-		if openAI {
+		if openAI || openRouter {
 			header = slices.Insert(header, 2, "OWNER")
 		}
 		if showWorkspace {
@@ -167,7 +168,7 @@ func writeText(w io.Writer, r model.Report) error {
 					}
 				}
 			}
-			if openAI {
+			if openAI || openRouter {
 				row = slices.Insert(row, 2, sanitize.Text(ownerLabel(k.Key, principals), nameWidth))
 			}
 			if showWorkspace {
@@ -314,8 +315,13 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 // ownerLabel names a key's owner as specifically as the report's principals
 // allow, falling back to the owner ID.
 func ownerLabel(k model.Key, principals map[string]model.Principal) string {
-	p := principals[k.OwnerID]
-	for _, s := range []string{p.Email, p.Name, k.OwnerID} {
+	id := k.OwnerID
+	if id == "" {
+		// OpenRouter keys have a creator and no separate owner.
+		id = k.CreatedBy
+	}
+	p := principals[id]
+	for _, s := range []string{p.Email, p.Name, id} {
 		if s != "" {
 			return s
 		}
