@@ -4,26 +4,42 @@ A read-only audit of LLM provider API keys. It flags risky keys and reports what
 
 ## Quick start
 
-Needs Go 1.26.12 or later (older versions download it automatically), a C compiler (the SQLite driver uses cgo, so `CGO_ENABLED=0` builds cannot run an audit) and an OpenRouter [management key](https://openrouter.ai/settings/management-keys). Give the key **Read Only** access to API keys and Workspaces.
+Needs Go 1.26.12 or later (older versions download it automatically), a C compiler (the SQLite driver uses cgo, so `CGO_ENABLED=0` builds cannot run an audit) and a management or admin key for each provider you audit.
+
+### OpenRouter
+
+Create a [management key](https://openrouter.ai/settings/management-keys) with **Read Only** access to API keys and Workspaces.
+
+<img src="docs/images/openrouter-management-keys.png" alt="OpenRouter Keys page, Management keys tab, with the New management key button" width="800">
 
 ```bash
 export OPENROUTER_MANAGEMENT_KEY=...
 go run ./cmd/provaud audit openrouter
 ```
 
-For Anthropic, set a Console [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys) (`sk-ant-admin01-...`). `provaud` only sends `GET` requests, but the key itself is **not read-only**, so give it a short expiry.
+### Anthropic
+
+Set a Console [Admin API key](https://platform.claude.com/docs/en/manage-claude/admin-api-keys) (`sk-ant-admin01-...`). `provaud` only sends `GET` requests, but the key itself is **not read-only**, so give it a short expiry.
+
+<img src="docs/images/anthropic-keys.png" alt="Claude Console Keys menu, with Admin keys below API keys" width="800">
 
 ```bash
 export ANTHROPIC_ADMIN_KEY=...
 go run ./cmd/provaud audit anthropic
 ```
 
-For OpenAI, set an [Admin API key](https://platform.openai.com/settings/organization/admin-keys) (`sk-admin-...`). Only organization owners can create one. Give it read-only permissions and a short expiry; `provaud` only sends `GET` requests but cannot check what the key may do.
+### OpenAI
+
+Set an [Admin API key](https://platform.openai.com/settings/organization/admin-keys) (`sk-admin-...`). Only organization owners can create one. Give it read-only permissions and a short expiry; `provaud` only sends `GET` requests but cannot check what the key may do.
+
+<img src="docs/images/openai-admin-keys.png" alt="OpenAI organization settings menu, with Admin keys" width="240">
 
 ```bash
 export OPENAI_ADMIN_KEY=...
 go run ./cmd/provaud audit openai
 ```
+
+### All providers
 
 Run `provaud audit` without a provider name to audit all configured targets (or all providers whose default environment variables are set when no config file is present).
 
