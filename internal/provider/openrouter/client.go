@@ -111,31 +111,66 @@ func (c *Client) Keys(ctx context.Context, workspaceID string) ([]Key, error) {
 }
 
 // WorkspaceMembers lists a workspace's members. An ID of "default" names the
-// credential's default workspace. A list that does not match its own
-// total_count is an error, so a truncated list is never reported as complete.
+// credential's default workspace.
 func (c *Client) WorkspaceMembers(ctx context.Context, workspaceID string) ([]Member, error) {
-	var page struct {
-		Data       *[]Member `json:"data"`
-		TotalCount *int      `json:"total_count"`
-	}
-	if err := c.http.Get(ctx, "/workspaces/"+url.PathEscape(workspaceID)+"/members", nil, &page); err != nil {
+	members, err := listCounted(ctx, c, "/workspaces/"+url.PathEscape(workspaceID)+"/members",
+		func(m Member) string { return m.UserID })
+	if err != nil {
 		return nil, err
 	}
-	if page.Data == nil || page.TotalCount == nil {
-		return nil, errors.New("openrouter: members response has no data or total_count field")
-	}
-	if len(*page.Data) != *page.TotalCount {
-		return nil, fmt.Errorf("openrouter: got %d of %d workspace members", len(*page.Data), *page.TotalCount)
-	}
-	members := *page.Data
 	for i := range members {
 		m := &members[i]
 		m.ID, m.UserID, m.Role, m.WorkspaceID = clean(m.ID), clean(m.UserID), clean(m.Role), clean(m.WorkspaceID)
-		if m.UserID == "" {
-			return nil, errors.New("openrouter: workspace member has no user_id")
-		}
 	}
 	return members, nil
+}
+
+// OrgMembers lists the organization's members. A workspace-scoped key gets a
+// 403 APIError.
+func (c *Client) OrgMembers(ctx context.Context) ([]OrgMember, error) {
+	members, err := listCounted(ctx, c, "/organization/members", func(m OrgMember) string { return m.ID })
+	if err != nil {
+		return nil, err
+	}
+	for i := range members {
+		m := &members[i]
+		m.ID, m.Email, m.Role = clean(m.ID), clean(m.Email), clean(m.Role)
+		cleanPtr(m.FirstName)
+		cleanPtr(m.LastName)
+	}
+	return members, nil
+}
+
+// listCounted pages through a list that reports total_count. A count that moves
+// or does not match what was read is an error, so a truncated list is never
+// reported as complete.
+func listCounted[T any](ctx context.Context, c *Client, path string, id func(T) string) ([]T, error) {
+	total := -1
+	all, err := paginate(func(offset int) ([]T, error) {
+		var page struct {
+			Data       *[]T `json:"data"`
+			TotalCount *int `json:"total_count"`
+		}
+		q := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {"100"}}
+		if err := c.http.Get(ctx, path, q, &page); err != nil {
+			return nil, err
+		}
+		if page.Data == nil || page.TotalCount == nil {
+			return nil, fmt.Errorf("openrouter: %s response has no data or total_count field", path)
+		}
+		if total >= 0 && *page.TotalCount != total {
+			return nil, fmt.Errorf("openrouter: %s count changed during listing; run again", path)
+		}
+		total = *page.TotalCount
+		return *page.Data, nil
+	}, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(all) != total {
+		return nil, fmt.Errorf("openrouter: got %d of %d from %s", len(all), total, path)
+	}
+	return all, nil
 }
 
 // Workspace reads one workspace's settings. An ID of "default" names the

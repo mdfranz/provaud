@@ -28,6 +28,9 @@ type Failure struct {
 // Member is a workspace member of the fake.
 type Member struct{ UserID, Role string }
 
+// OrgMember is an organization member of the fake.
+type OrgMember struct{ ID, Email, FirstName, LastName string }
+
 // Server is the fake. Set its fields before making requests.
 type Server struct {
 	// Workspaces lists workspace IDs; Keys maps a workspace ID to key names.
@@ -41,6 +44,9 @@ type Server struct {
 	// budgets it has. Workspaces not listed have none.
 	Members map[string][]Member
 	Budgets map[string]int
+	// OrgMembers is served at /organization/members; set it to nil to answer 403, as for a
+	// workspace-scoped key.
+	OrgMembers []OrgMember
 	// Settings overrides fields of a workspace's settings.
 	Settings map[string]map[string]any
 	// Forbidden lists paths that answer 403, as for a key of the wrong scope.
@@ -59,7 +65,7 @@ type Server struct {
 // New starts a server that is closed when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{PageSize: 100, Keys: map[string][]string{}, Failures: map[string][]Failure{}, Members: map[string][]Member{}, Budgets: map[string]int{}}
+	s := &Server{PageSize: 100, Keys: map[string][]string{}, Failures: map[string][]Failure{}, Members: map[string][]Member{}, Budgets: map[string]int{}, OrgMembers: []OrgMember{}}
 	hs := httptest.NewServer(s)
 	t.Cleanup(hs.Close)
 	s.URL = hs.URL
@@ -94,10 +100,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if id, rest, ok := workspacePath(r.URL.Path); ok {
-		s.workspace(w, id, rest)
+		s.workspace(w, id, rest, q.Get("offset"))
 		return
 	}
 	switch r.URL.Path {
+	case "/organization/members":
+		if s.OrgMembers == nil {
+			fail(w, Failure{Status: http.StatusForbidden, Message: "requires an organization-scoped management key"})
+			return
+		}
+		data := []map[string]any{}
+		for _, m := range pageOf(s.OrgMembers, q.Get("offset"), s.PageSize) {
+			data = append(data, map[string]any{
+				"id": m.ID, "email": m.Email, "first_name": m.FirstName, "last_name": m.LastName,
+				"role": "org:member", "external_id": nil,
+			})
+		}
+		reply(w, map[string]any{"data": data, "total_count": len(s.OrgMembers)})
 	case "/workspaces":
 		if s.WorkspaceScoped {
 			fail(w, Failure{Status: http.StatusForbidden, Message: "requires an organization-scoped management key"})
@@ -142,7 +161,7 @@ func workspacePath(path string) (id, rest string, ok bool) {
 
 // workspace answers the per-workspace endpoints. The id "default" names the
 // workspace a key without workspace_id reaches.
-func (s *Server) workspace(w http.ResponseWriter, id, rest string) {
+func (s *Server) workspace(w http.ResponseWriter, id, rest, offset string) {
 	if id == "default" {
 		id = "ws-default"
 	}
@@ -158,13 +177,13 @@ func (s *Server) workspace(w http.ResponseWriter, id, rest string) {
 		reply(w, map[string]any{"data": d})
 	case "members":
 		data := []map[string]any{}
-		for i, m := range s.Members[id] {
+		for i, m := range pageOf(s.Members[id], offset, s.PageSize) {
 			data = append(data, map[string]any{
-				"id": fmt.Sprintf("member-%d", i), "user_id": m.UserID, "role": m.Role,
+				"id": fmt.Sprintf("member-%s-%d", offset, i), "user_id": m.UserID, "role": m.Role,
 				"workspace_id": id, "created_at": "2026-01-03T00:00:00Z",
 			})
 		}
-		reply(w, map[string]any{"data": data, "total_count": len(data)})
+		reply(w, map[string]any{"data": data, "total_count": len(s.Members[id])})
 	case "budgets":
 		data := make([]map[string]any, s.Budgets[id])
 		for i := range data {
@@ -177,9 +196,13 @@ func (s *Server) workspace(w http.ResponseWriter, id, rest string) {
 }
 
 func (s *Server) page(all []string, offset string) []string {
+	return pageOf(all, offset, s.PageSize)
+}
+
+func pageOf[T any](all []T, offset string, size int) []T {
 	n, _ := strconv.Atoi(offset) // a missing offset means zero
 	n = min(n, len(all))
-	return all[n:min(n+s.PageSize, len(all))]
+	return all[n:min(n+size, len(all))]
 }
 
 func orEmpty(d []map[string]any) []map[string]any {

@@ -69,3 +69,14 @@ type Budgets struct {
 	Count                int
 	IncludeBYOKInBudgets bool
 }
+
+// OrgMember is an organization member from /organization/members, which needs
+// an organization-scoped management key. ID is the user ID that workspace
+// members and keys refer to.
+type OrgMember struct {
+	ID        string  `json:"id"`
+	Email     string  `json:"email"`
+	FirstName *string `json:"first_name"`
+	LastName  *string `json:"last_name"`
+	Role      string  `json:"role"`
+}

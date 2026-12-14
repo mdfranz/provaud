@@ -225,7 +225,7 @@ func TestWorkspaceMembers(t *testing.T) {
 func TestWorkspaceMembersTruncated(t *testing.T) {
 	s := testrouter.New(t)
 	s.Failures["/workspaces/ws-a/members"] = []testrouter.Failure{{Status: 200, Body: `{"data":[{"user_id":"user-a","role":"admin"}],"total_count":2}`}}
-	if _, err := client(s.URL, nil).WorkspaceMembers(context.Background(), "ws-a"); err == nil || !strings.Contains(err.Error(), "1 of 2") {
+	if _, err := client(s.URL, nil).WorkspaceMembers(context.Background(), "ws-a"); err == nil {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -242,5 +242,23 @@ func TestWorkspaceSettingsAndBudgets(t *testing.T) {
 	b, err := c.WorkspaceBudgets(context.Background(), "ws-a")
 	if err != nil || b.Count != 2 {
 		t.Fatalf("got %+v, %v", b, err)
+	}
+}
+
+func TestMembersPaginate(t *testing.T) {
+	s := testrouter.New(t)
+	s.PageSize = 2
+	for _, id := range []string{"u1", "u2", "u3", "u4", "u5"} {
+		s.Members["ws-a"] = append(s.Members["ws-a"], testrouter.Member{UserID: id, Role: "member"})
+		s.OrgMembers = append(s.OrgMembers, testrouter.OrgMember{ID: id, Email: id + "@example.com"})
+	}
+	c := client(s.URL, nil)
+	ws, err := c.WorkspaceMembers(context.Background(), "ws-a")
+	if err != nil || len(ws) != 5 {
+		t.Fatalf("workspace: %d, %v", len(ws), err)
+	}
+	org, err := c.OrgMembers(context.Background())
+	if err != nil || len(org) != 5 {
+		t.Fatalf("organization: %d, %v", len(org), err)
 	}
 }

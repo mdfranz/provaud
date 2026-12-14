@@ -331,6 +331,7 @@ func TestKeyCreatorShownAndOrphaned(t *testing.T) {
 		"k3": {"creator_user_id": "user-a"},
 	}
 	s.Members["ws-a"] = []testrouter.Member{{UserID: "user-a", Role: "member"}}
+	s.OrgMembers = nil // a workspace-scoped key
 	// ws-b's members are refused, so its keys cannot be judged.
 	s.Forbidden = map[string]bool{"/workspaces/ws-b/members": true}
 	r := run(t, s, testrouter.Key, "--json")
@@ -352,5 +353,37 @@ func TestKeyCreatorShownAndOrphaned(t *testing.T) {
 	text := run(t, s, testrouter.Key)
 	if !strings.Contains(text.out, "OWNER") || !strings.Contains(text.out, "user-gone") {
 		t.Errorf("text report lacks owner:\n%s", text.out)
+	}
+}
+
+func TestOrgMembersNameKeyOwners(t *testing.T) {
+	s := testrouter.New(t)
+	s.Workspaces = []string{"ws-a"}
+	s.Keys["ws-a"] = []string{"k1", "k2"}
+	s.Fields = map[string]map[string]any{"k1": {"creator_user_id": "user-a"}, "k2": {"creator_user_id": "user-b"}}
+	s.Members["ws-a"] = []testrouter.Member{{UserID: "user-a", Role: "admin"}}
+	// user-b is in the organization but not an explicit workspace member.
+	s.OrgMembers = []testrouter.OrgMember{
+		{ID: "user-a", Email: "a@example.com", FirstName: "Example", LastName: "Person"},
+		{ID: "user-b", Email: "b@example.com"},
+	}
+	r := run(t, s, testrouter.Key, "--json")
+	var got model.Report
+	if err := json.Unmarshal([]byte(r.out), &got); err != nil {
+		t.Fatalf("%v: %+v", err, r)
+	}
+	if len(got.Principals) != 1 || got.Principals[0].Email != "a@example.com" || got.Principals[0].Name != "Example Person" {
+		t.Errorf("principals: %+v", got.Principals)
+	}
+	for _, k := range got.Keys {
+		for _, f := range k.Findings {
+			if f.Check == "orphaned" {
+				t.Errorf("%s flagged orphaned", k.Name)
+			}
+		}
+	}
+	text := run(t, s, testrouter.Key)
+	if !strings.Contains(text.out, "a@example.com") {
+		t.Errorf("text report lacks email:\n%s", text.out)
 	}
 }

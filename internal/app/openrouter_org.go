@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mdfranz/provaud/internal/config"
@@ -26,6 +27,8 @@ type openRouterOrgData struct {
 	// members maps a workspace ID to its member user IDs, for workspaces whose
 	// members were read.
 	members map[string]map[string]bool
+	// orgMembers holds the organization's user IDs; nil when not readable.
+	orgMembers map[string]bool
 	// workspaceIDs are the workspaces the settings were read for.
 	workspaceIDs []string
 }
@@ -47,6 +50,21 @@ func collectOpenRouterOrg(ctx context.Context, c *openrouter.Client, t config.Ta
 		}
 	}
 	seen := map[string]bool{}
+	// Names and emails come only from the organization list.
+	people := map[string]openrouter.OrgMember{}
+	org, err := c.OrgMembers(ctx)
+	switch {
+	case refused(err):
+		gap("member names and emails need an organization-scoped management key; members appear as user IDs")
+	case err != nil:
+		return out, fmt.Errorf("organization members: %w", err)
+	default:
+		out.orgMembers = map[string]bool{}
+		for _, m := range org {
+			out.orgMembers[m.ID] = true
+			people[m.ID] = m
+		}
+	}
 	for _, id := range ids {
 		d, err := c.Workspace(ctx, id)
 		switch {
@@ -87,6 +105,8 @@ func collectOpenRouterOrg(ctx context.Context, c *openrouter.Client, t config.Ta
 					Target: t.Name, Provider: t.Provider, ID: m.UserID, Type: "user", Role: m.Role,
 					AddedAt: m.CreatedAt, ContainerID: id,
 				}
+				person := people[m.UserID]
+				p.Email, p.Name = person.Email, fullName(person)
 				n := 0
 				for _, k := range keys {
 					if k.CreatedBy == m.UserID && k.ContainerID == id {
@@ -97,9 +117,6 @@ func collectOpenRouterOrg(ctx context.Context, c *openrouter.Client, t config.Ta
 				out.principals = append(out.principals, p)
 			}
 			out.findings = append(out.findings, checkOpenRouterAdmins(members, id)...)
-			if len(members) > 0 {
-				gap("OpenRouter members have no name or email in the API; they appear as user IDs")
-			}
 		}
 
 		b, err := c.WorkspaceBudgets(ctx, id)
@@ -138,12 +155,28 @@ func checkOpenRouterAdmins(members []openrouter.Member, workspaceID string) []mo
 	}}
 }
 
-// openRouterChecker adds the creator check to the key checks. Keys in a
-// workspace whose members could not be read are not judged.
-func openRouterChecker(members map[string]map[string]bool) checker {
+func fullName(m openrouter.OrgMember) string {
+	var parts []string
+	for _, p := range []*string{m.FirstName, m.LastName} {
+		if p != nil && *p != "" {
+			parts = append(parts, *p)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// openRouterChecker adds the creator check to the key checks. A creator is
+// judged against the organization's members when they could be read, since a
+// non-default workspace lists only explicit members. Otherwise it is judged
+// against the key's workspace, and not at all if that could not be read.
+func openRouterChecker(d openRouterOrgData) checker {
 	return func(k model.Key, th model.Thresholds, now time.Time) []model.Finding {
 		f := check(k, th, now)
-		in, known := members[k.ContainerID]
+		in, known, where := d.orgMembers, d.orgMembers != nil, "organization"
+		if !known {
+			in, known = d.members[k.ContainerID]
+			where = "key's workspace"
+		}
 		if !known || k.CreatedBy == "" || in[k.CreatedBy] {
 			return f
 		}
@@ -154,7 +187,7 @@ func openRouterChecker(members map[string]map[string]bool) checker {
 		return append(f, model.Finding{
 			Check:    CheckOrphaned,
 			Severity: model.Medium,
-			Detail:   "key creator is not a member of the key's workspace; the key stays active after the member left",
+			Detail:   "key creator is not a member of the " + where + "; the key stays active after the member left",
 		})
 	}
 }

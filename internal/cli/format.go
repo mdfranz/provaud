@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -193,12 +194,16 @@ func writeText(w io.Writer, r model.Report) error {
 
 	if r.Provider == "openrouter" && len(r.Principals) > 0 {
 		b.WriteString("\nWorkspace members:\n")
+		names := map[string]string{}
+		for _, c := range r.Containers {
+			names[c.ID] = c.Name
+		}
 		for _, p := range r.Principals {
 			keys := "?"
 			if p.KeyCount != nil {
 				keys = strconv.Itoa(*p.KeyCount)
 			}
-			fmt.Fprintf(&b, "  %s  %-8s %s keys  %s\n", sanitize.Text(p.ID, nameWidth), sanitize.Text(p.Role, 12), keys, sanitize.Text(p.ContainerID, nameWidth))
+			fmt.Fprintf(&b, "  %s  %-8s %s keys  %s\n", sanitize.Text(cmp.Or(p.Email, p.ID), nameWidth), sanitize.Text(p.Role, 12), keys, sanitize.Text(cmp.Or(names[p.ContainerID], p.ContainerID), nameWidth))
 		}
 	}
 
