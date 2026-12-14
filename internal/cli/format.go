@@ -203,6 +203,8 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 			names[i] = f.Check
 		}
 		checks = strings.Join(names, ", ")
+	} else if k.Status == model.StatusUnknown {
+		risk = "unknown"
 	}
 
 	lastUsed := "never"
@@ -210,7 +212,10 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 	case k.LastUsedAt != nil:
 		lastUsed = ago(now.Sub(*k.LastUsedAt))
 	case k.LastUsedSource == model.LastUsedUnavailable:
-		lastUsed = "none since 2026"
+		lastUsed = "unknown"
+		if k.Provider == "openrouter" {
+			lastUsed = "none since 2026"
+		}
 	}
 	expires := "never"
 	if k.ExpiresAt != nil {

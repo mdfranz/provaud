@@ -30,6 +30,7 @@ const (
 // openAIGaps are things this audit does not show.
 var openAIGaps = []string{
 	"keys whose owner or redacted value OpenAI no longer retains are not listed",
+	"staleness is unknown for keys without a last-use timestamp",
 	"audit logs are not read: who created, changed or deleted a key, and whether audit logging is on, is unknown",
 	"spend limits, members and service accounts are not checked: review them in the OpenAI dashboard",
 }
@@ -112,7 +113,7 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 	}
 	gaps := slices.Clone(openAIGaps)
 	if unplaced > 0 {
-		gaps = append(gaps, fmt.Sprintf("%d keys in the Admin key list are not Admin keys and are in no listed project: their project and status are unknown", unplaced))
+		gaps = append(gaps, fmt.Sprintf("the Admin key list returned %d project keys whose project and active status could not be confirmed", unplaced))
 	}
 
 	report := model.Report{
@@ -144,12 +145,21 @@ func unix(seconds *int64) *time.Time {
 	return &t
 }
 
+func openAILastUse(seconds *int64) (*time.Time, string) {
+	at := unix(seconds)
+	if at == nil {
+		return nil, model.LastUsedUnavailable
+	}
+	return at, model.LastUsedDirect
+}
+
 func normalizeProjectKey(t config.Target, orgID string, p openai.Project, k openai.ProjectKey, now time.Time) model.Key {
+	lastUse, lastUseSource := openAILastUse(k.LastUsedAt)
 	n := model.Key{
 		Target: t.Name, Provider: t.Provider, OrgID: orgID, ID: k.ID, Name: k.Name, Hint: k.RedactedValue,
 		Class: classInference, ContainerID: p.ID, ContainerName: p.Name, Status: k.Status,
-		CreatedAt: time.Unix(k.CreatedAt, 0).UTC(), LastUsedAt: unix(k.LastUsedAt),
-		LastUsedSource: model.LastUsedDirect, ExpiresAt: unix(k.ExpiresAt),
+		CreatedAt: time.Unix(k.CreatedAt, 0).UTC(), LastUsedAt: lastUse,
+		LastUsedSource: lastUseSource, ExpiresAt: unix(k.ExpiresAt),
 	}
 	if o := k.Owner; o != nil {
 		n.OwnerType = o.Type
@@ -173,15 +183,16 @@ func normalizeProjectKey(t config.Target, orgID string, p openai.Project, k open
 
 // normalizeAdminKey handles an entry that no project listed.
 func normalizeAdminKey(t config.Target, orgID string, k openai.AdminKey, now time.Time) model.Key {
+	lastUse, lastUseSource := openAILastUse(k.LastUsedAt)
 	n := model.Key{
 		Target: t.Name, Provider: t.Provider, OrgID: orgID, ID: k.ID, Name: k.Name, Hint: k.RedactedValue,
 		Class: classAdmin, Status: model.StatusActive,
-		CreatedAt: time.Unix(k.CreatedAt, 0).UTC(), LastUsedAt: unix(k.LastUsedAt),
-		LastUsedSource: model.LastUsedDirect, ExpiresAt: unix(k.ExpiresAt),
+		CreatedAt: time.Unix(k.CreatedAt, 0).UTC(), LastUsedAt: lastUse,
+		LastUsedSource: lastUseSource, ExpiresAt: unix(k.ExpiresAt),
 	}
 	// Redacted Admin keys read "sk-admin***...", without the secret's hyphen.
 	if !strings.HasPrefix(k.RedactedValue, strings.TrimSuffix(openai.AdminKeyPrefix, "-")) {
-		n.Class = classInference
+		n.Class, n.Status = classInference, model.StatusUnknown
 	}
 	if k.Owner != nil {
 		n.OwnerID, n.OwnerType = k.Owner.ID, k.Owner.Type
@@ -201,8 +212,8 @@ func openAIChecker(admins int) checker {
 			f = append(f, model.Finding{Check: name, Severity: sev, Detail: detail})
 		}
 		switch k.Status {
-		case model.StatusDeleted:
-			return f // permanent: there is nothing left to do
+		case model.StatusDeleted, model.StatusUnknown:
+			return f
 		case model.StatusInactive:
 			add(CheckInactive, model.Low, "inactive; delete if no longer needed")
 			return f
@@ -211,9 +222,12 @@ func openAIChecker(admins int) checker {
 			return f
 		}
 
-		stale, detail := staleness(k, time.Duration(th.StaleDays)*day, now)
-		// A key never used has not been idle longer than it has existed.
-		stale = stale && now.Sub(k.CreatedAt) > time.Duration(th.StaleDays)*day
+		var stale bool
+		var detail string
+		limit := time.Duration(th.StaleDays) * day
+		if k.LastUsedAt != nil && now.Sub(k.CreatedAt) > limit {
+			stale, detail = staleness(k, limit, now)
+		}
 		if stale {
 			sev := model.Medium
 			if k.ExpiresAt == nil {

@@ -147,9 +147,12 @@ func TestOpenAIAudit(t *testing.T) {
 
 func TestOpenAIExcessAdminAndUnplacedKeys(t *testing.T) {
 	s := testopenai.New(t)
+	old := openAINow.AddDate(-1, 0, 0).Unix()
 	s.AdminKeys = []map[string]any{
 		adminKey("key_EXAMPLE_1", nil), adminKey("key_EXAMPLE_2", nil), adminKey("key_EXAMPLE_3", nil),
-		openAIKey("key_EXAMPLE_LOOSE", "sk-proj-***EXAMPLE", nil),
+		adminKey("key_EXAMPLE_LOOSE", map[string]any{
+			"redacted_value": "sk-proj-***EXAMPLE", "created_at": old, "last_used_at": old, "expires_at": nil,
+		}),
 	}
 	report := readReport(t, runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json"))
 	got := checksByName(report)
@@ -158,8 +161,53 @@ func TestOpenAIExcessAdminAndUnplacedKeys(t *testing.T) {
 			t.Errorf("%s: %v", id, got[id])
 		}
 	}
-	if len(got["key_EXAMPLE_LOOSE"]) != 0 || !strings.Contains(strings.Join(report.Coverage.Gaps, "\n"), "1 keys in the Admin key list") {
+	if len(got["key_EXAMPLE_LOOSE"]) != 0 || !strings.Contains(strings.Join(report.Coverage.Gaps, "\n"), "active status could not be confirmed") {
 		t.Errorf("unplaced key: %v, gaps %v", got["key_EXAMPLE_LOOSE"], report.Coverage.Gaps)
+	}
+	i := slices.IndexFunc(report.Keys, func(k model.AuditedKey) bool { return k.ID == "key_EXAMPLE_LOOSE" })
+	if i < 0 || report.Keys[i].Status != model.StatusUnknown || keyRow(report.Keys[i], report.GeneratedAt)[0] != "unknown" {
+		t.Error("unplaced project key should have unknown status and risk")
+	}
+}
+
+func TestOpenAIMissingLastUse(t *testing.T) {
+	s := testopenai.New(t)
+	old := openAINow.AddDate(-1, 0, 0).Unix()
+	s.Projects = []map[string]any{{"id": "proj_EXAMPLE", "name": "example-project", "status": "active"}}
+	s.ProjectKeys["proj_EXAMPLE"] = []map[string]any{
+		projectKey("key_EXAMPLE_PROJECT", map[string]any{"created_at": old, "last_used_at": nil, "expires_at": nil}),
+	}
+	admin := adminKey("key_EXAMPLE_ADMIN", map[string]any{"created_at": old, "expires_at": nil})
+	delete(admin, "last_used_at")
+	s.AdminKeys = []map[string]any{admin}
+	report := readReport(t, runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json"))
+	if len(report.Keys) != 2 {
+		t.Fatalf("got %d keys, want 2", len(report.Keys))
+	}
+	checks := checksByName(report)
+	for _, k := range report.Keys {
+		if k.LastUsedAt != nil || k.LastUsedSource != model.LastUsedUnavailable || keyRow(k, report.GeneratedAt)[4] != "unknown" {
+			t.Errorf("last use should be unknown for %s", k.ID)
+		}
+		if !slices.Equal(checks[k.ID], []string{"no-expiry", "old"}) {
+			t.Errorf("%s: got checks %v, want no-expiry and old", k.ID, checks[k.ID])
+		}
+	}
+}
+
+func TestOpenAIUnnamedKeys(t *testing.T) {
+	s := testopenai.New(t)
+	unnamed := adminKey("key_EXAMPLE_A", nil)
+	delete(unnamed, "name")
+	s.AdminKeys = []map[string]any{unnamed, adminKey("key_EXAMPLE_B", map[string]any{"name": nil})}
+	report := readReport(t, runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json"))
+	if len(report.Keys) != 2 {
+		t.Fatalf("got %d keys, want 2", len(report.Keys))
+	}
+	for _, k := range report.Keys {
+		if len(k.Findings) > 0 {
+			t.Errorf("unnamed key %s had findings: %+v", k.ID, k.Findings)
+		}
 	}
 }
 
