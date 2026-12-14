@@ -102,8 +102,9 @@ func writeText(w io.Writer, r model.Report) error {
 					}
 				}
 				row = pick(row, columns)
-				// Workspace names are not collected yet.
-				workspace = k.ContainerID
+				if workspace == "" {
+					workspace = k.ContainerID
+				}
 				if workspace == "" {
 					workspace = "(organization)"
 				}
@@ -134,6 +135,13 @@ func writeText(w io.Writer, r model.Report) error {
 	if r.Changes != nil {
 		if err := writeChanges(&b, *r.Changes); err != nil {
 			return err
+		}
+	}
+
+	if len(r.OrgFindings) > 0 {
+		b.WriteString("\nOrganization findings:\n")
+		for _, p := range r.OrgFindings {
+			fmt.Fprintf(&b, "  %-6s %s: %s\n", strings.ToUpper(string(p.Severity)), p.Check, p.Detail)
 		}
 	}
 
@@ -256,9 +264,11 @@ func writeTally(b *bytes.Buffer, keys []model.AuditedKey) {
 		"old": "due for rotation", "byok-uncapped": "BYOK usage is outside the limit",
 		"expiring": "expires soon; rotate if still used",
 		"disabled": "disabled; delete if unneeded", "expired": "expired; delete",
-		"inactive":       "inactive; archive if unneeded",
-		"duplicate-name": "name is not unique",
-		"excess-admin":   "more Admin keys than needed",
+		"inactive":          "inactive; archive if unneeded",
+		"duplicate-name":    "name is not unique",
+		"orphaned":          "creator or owner is no longer an org user",
+		"default-workspace": "active key is scoped to the default workspace",
+		"excess-admin":      "more Admin keys than needed",
 	}
 	count := map[string]int{}
 	var order []string

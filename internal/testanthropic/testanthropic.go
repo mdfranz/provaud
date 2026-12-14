@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,14 @@ type Server struct {
 	// paged PageSize at a time. Refreshed is data_refreshed_at; "" sends null.
 	Usage, Cost []map[string]any
 	Refreshed   string
+	// Workspaces, DefaultWorkspace, Users, Invites, OrgRateLimits, and
+	// WorkspaceRateLimits back the organization directory and rate-limit endpoints.
+	Workspaces          []map[string]any
+	DefaultWorkspace    map[string]any
+	Users               []map[string]any
+	Invites             []map[string]any
+	OrgRateLimits       []map[string]any
+	WorkspaceRateLimits map[string][]map[string]any
 	// Fail maps a path to the statuses answered, in order, before succeeding.
 	Fail map[string][]int
 
@@ -40,7 +49,18 @@ type Server struct {
 // New starts a server that is closed when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{Refreshed: "2026-12-01T00:00:00Z", OrgID: "org_EXAMPLE", Compliance: "enabled", PageSize: 100, Fail: map[string][]int{}}
+	s := &Server{
+		Refreshed: "2026-12-01T00:00:00Z", OrgID: "org_EXAMPLE", Compliance: "enabled", PageSize: 100,
+		Users: []map[string]any{
+			{"id": "user_EXAMPLE", "type": "user", "email": "user@example.com", "name": "Example User", "role": "developer", "added_at": "2026-01-01T00:00:00Z"},
+		},
+		Workspaces: []map[string]any{
+			{"id": "wrkspc_EXAMPLE", "type": "workspace", "name": "Example Workspace", "created_at": "2026-01-01T00:00:00Z", "archived_at": nil},
+		},
+		DefaultWorkspace:    map[string]any{"id": "wrkspc_DEFAULT", "type": "workspace", "name": "default", "created_at": "2026-01-01T00:00:00Z", "archived_at": nil},
+		WorkspaceRateLimits: map[string][]map[string]any{},
+		Fail:                map[string][]int{},
+	}
 	hs := httptest.NewServer(s)
 	t.Cleanup(hs.Close)
 	s.URL = hs.URL
@@ -79,21 +99,51 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/organizations/compliance_settings":
 		reply(w, map[string]any{"type": "compliance_settings", "state": map[string]any{"type": s.Compliance}})
 	case "/v1/organizations/api_keys":
-		start := 0
-		if after := r.URL.Query().Get("after_id"); after != "" {
-			for i, k := range s.Keys {
-				if k["id"] == after {
-					start = i + 1
-				}
+		s.replyAfterID(w, r, s.Keys, true)
+	case "/v1/organizations/workspaces":
+		ws := append([]map[string]any{}, s.Workspaces...)
+		if r.URL.Query().Get("include_default") == "true" && s.DefaultWorkspace != nil {
+			ws = append(ws, s.DefaultWorkspace)
+		}
+		s.replyAfterID(w, r, ws, false)
+	case "/v1/organizations/users":
+		s.replyAfterID(w, r, s.Users, false)
+	case "/v1/organizations/invites":
+		s.replyAfterID(w, r, s.Invites, false)
+	case "/v1/organizations/rate_limits":
+		s.replyNextPage(w, r, s.OrgRateLimits)
+	case "/v1/organizations/analytics/usage":
+		s.analytics(w, r, s.Usage)
+	case "/v1/organizations/analytics/cost":
+		s.analytics(w, r, s.Cost)
+	default:
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/v1/organizations/workspaces/"); ok {
+			if wsID, ok := strings.CutSuffix(rest, "/rate_limits"); ok && wsID != "" {
+				s.replyNextPage(w, r, s.WorkspaceRateLimits[wsID])
+				return
 			}
 		}
-		end := min(start+s.PageSize, len(s.Keys))
-		page := append([]map[string]any{}, s.Keys[start:end]...)
-		var last any
-		if len(page) > 0 {
-			last = page[len(page)-1]["id"]
+		fail(w, http.StatusNotFound)
+	}
+}
+
+func (s *Server) replyAfterID(w http.ResponseWriter, r *http.Request, items []map[string]any, applyHasMore bool) {
+	start := 0
+	if after := r.URL.Query().Get("after_id"); after != "" {
+		for i, item := range items {
+			if item["id"] == after {
+				start = i + 1
+			}
 		}
-		body := map[string]any{"data": page, "has_more": end < len(s.Keys), "last_id": last}
+	}
+	end := min(start+s.PageSize, len(items))
+	page := append([]map[string]any{}, items[start:end]...)
+	var last any
+	if len(page) > 0 {
+		last = page[len(page)-1]["id"]
+	}
+	body := map[string]any{"data": page, "has_more": end < len(items), "last_id": last}
+	if applyHasMore {
 		switch s.HasMore {
 		case "":
 		case "omit":
@@ -101,14 +151,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "null":
 			body["has_more"] = nil
 		}
-		reply(w, body)
-	case "/v1/organizations/analytics/usage":
-		s.analytics(w, r, s.Usage)
-	case "/v1/organizations/analytics/cost":
-		s.analytics(w, r, s.Cost)
-	default:
-		fail(w, http.StatusNotFound)
 	}
+	reply(w, body)
+}
+
+func (s *Server) replyNextPage(w http.ResponseWriter, r *http.Request, items []map[string]any) {
+	from, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	from = min(from, len(items))
+	to := min(from+s.PageSize, len(items))
+	var next any
+	if to < len(items) {
+		next = strconv.Itoa(to)
+	}
+	reply(w, map[string]any{"data": append([]map[string]any{}, items[from:to]...), "next_page": next})
 }
 
 // Row is one day of usage (requests) or cost (cents, as a string) for a key.

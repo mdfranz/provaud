@@ -11,16 +11,20 @@ import (
 
 // Check names.
 const (
-	CheckNoExpiry      = "no-expiry"
-	CheckNoLimit       = "no-limit"
-	CheckBYOKUnlimited = "byok-uncapped"
-	CheckStale         = "stale"
-	CheckOld           = "old"
-	CheckDisabled      = "disabled"
-	CheckInactive      = "inactive"
-	CheckExpired       = "expired"
-	CheckExpiring      = "expiring"
-	CheckDuplicateName = "duplicate-name"
+	CheckNoExpiry         = "no-expiry"
+	CheckNoLimit          = "no-limit"
+	CheckBYOKUnlimited    = "byok-uncapped"
+	CheckStale            = "stale"
+	CheckOld              = "old"
+	CheckDisabled         = "disabled"
+	CheckInactive         = "inactive"
+	CheckExpired          = "expired"
+	CheckExpiring         = "expiring"
+	CheckDuplicateName    = "duplicate-name"
+	CheckOrphaned         = "orphaned"
+	CheckDefaultWorkspace = "default-workspace"
+	CheckExcessAdmins     = "excess-admins"
+	CheckStaleInvite      = "stale-invite"
 )
 
 // lastUsedSince is the earliest use OpenRouter records in last_used_at. A null
