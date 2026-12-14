@@ -205,7 +205,7 @@ func TestInventoryShortUsageLookback(t *testing.T) {
 func TestInventorySavesNoSnapshot(t *testing.T) {
 	e := newInventoryEnv(t)
 	state := t.TempDir()
-	if r := e.run(t, "list", "openrouter", "keys", "--state-dir", state); r.code != 0 {
+	if r := e.run(t, "list", "openrouter", "keys", "--state", "--state-dir", state); r.code != 0 {
 		t.Fatalf("%+v", r)
 	}
 	entries, err := os.ReadDir(state)
@@ -219,7 +219,7 @@ func TestInventorySavesNoSnapshot(t *testing.T) {
 	if slices.ContainsFunc(names, func(n string) bool { return !strings.HasPrefix(n, "provaud.db") }) {
 		t.Errorf("state directory holds more than the request database: %v", names)
 	}
-	r := e.run(t, "audit", "openrouter", "--state-dir", state)
+	r := e.run(t, "audit", "openrouter", "--state", "--state-dir", state)
 	if r.code != 0 || !strings.Contains(r.out, "No previous snapshot") {
 		t.Errorf("%+v", r)
 	}
@@ -231,6 +231,8 @@ func TestInventoryUsage(t *testing.T) {
 		{"list"}, {"list", "openrouter"}, {"list", "openrouter", "invites"}, {"list", "openrouter", "keys", "extra"},
 		{"get", "openrouter", "keys"}, {"get", "openrouter", "keys", ""},
 		{"list", "openrouter", "keys", "--stale-days", "5"}, {"list", "doubleword", "keys"},
+		{"list", "openrouter", "keys", "--state-dir", t.TempDir()},
+		{"get", "openrouter", "key", "alpha", "--state-dir", t.TempDir()},
 	} {
 		if r := e.run(t, args...); r.code != 2 || r.errOut == "" {
 			t.Errorf("%v: %+v", args, r)
@@ -240,7 +242,7 @@ func TestInventoryUsage(t *testing.T) {
 		t.Errorf("bad usage made %d requests", n)
 	}
 	// Flags may come anywhere, and "--" ends them.
-	if r := e.run(t, "list", "--json", "openrouter", "--state-dir", t.TempDir(), "keys"); r.code != 0 || !strings.HasPrefix(r.out, "[") {
+	if r := e.run(t, "list", "--json", "openrouter", "--state", "--state-dir", t.TempDir(), "keys"); r.code != 0 || !strings.HasPrefix(r.out, "[") {
 		t.Errorf("%+v", r)
 	}
 	if r := e.run(t, "get", "openrouter", "key", "--", "-nope"); r.code != 1 || !strings.Contains(r.errOut, `"-nope"`) {

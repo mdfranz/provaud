@@ -217,6 +217,7 @@ func TestUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"audit", "doubleword"}, {"audit", "openrouter", "extra"},
 		{"audit", "openrouter", "--stale-days=-1"}, {"audit", "openrouter", "--nope"},
+		{"audit", "openrouter", "--state-dir", "/tmp/x"},
 	} {
 		var out, errOut bytes.Buffer
 		if code := Run(context.Background(), args, Env{Stdout: &out, Stderr: &errOut}); code != 2 || errOut.Len() == 0 {
@@ -225,7 +226,7 @@ func TestUsage(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--help"}, {"audit", "openrouter", "-h"}} {
 		var out bytes.Buffer
-		if code := Run(context.Background(), args, Env{Stdout: &out}); code != 0 || !strings.Contains(out.String(), "--stale-days") || !strings.Contains(out.String(), "--usage-lookback-days") {
+		if code := Run(context.Background(), args, Env{Stdout: &out}); code != 0 || !strings.Contains(out.String(), "--stale-days") || !strings.Contains(out.String(), "--usage-lookback-days") || !strings.Contains(out.String(), "--state") {
 			t.Errorf("%v: code %d, %q", args, code, out.String())
 		}
 	}

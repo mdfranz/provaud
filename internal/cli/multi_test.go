@@ -161,7 +161,7 @@ func TestMultiOrgConfigIsolationAndSelection(t *testing.T) {
 	}
 
 	// Run all targets twice to verify isolated snapshots per target.
-	first := runCLI(t, []string{"audit", "--config", cfgPath, "--json"}, env, opts)
+	first := runCLI(t, []string{"audit", "--config", cfgPath, "--state", "--json"}, env, opts)
 	if first.code != 0 {
 		t.Fatalf("first run exit %d: %s", first.code, first.errOut)
 	}
@@ -179,7 +179,7 @@ func TestMultiOrgConfigIsolationAndSelection(t *testing.T) {
 		t.Errorf("research org_id mismatch: %+v", multi.Targets[1].Report)
 	}
 
-	second := runCLI(t, []string{"audit", "--config", cfgPath, "--json"}, env, opts)
+	second := runCLI(t, []string{"audit", "--config", cfgPath, "--state", "--json"}, env, opts)
 	if second.code != 0 {
 		t.Fatalf("second run exit %d: %s", second.code, second.errOut)
 	}

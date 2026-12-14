@@ -1,6 +1,6 @@
 # provaud
 
-A read-only audit of LLM provider API keys. It flags risky keys and reports what changed since the last run. OpenRouter, Anthropic and OpenAI are supported.
+A read-only audit of LLM provider API keys. It flags risky keys and, with `--state`, reports what changed since the last run. OpenRouter, Anthropic and OpenAI are supported.
 
 ## Quick start
 
@@ -94,7 +94,7 @@ provaud get <target|provider> <object> <id|name>
 | `workspaces` | `projects`, `containers` | workspaces | workspaces | projects |
 | `users` | `principals` | workspace members | organization users | users and key owners |
 
-Singular and plural names work. `get` matches an ID first, then a name (or a user's email); a name shared by several IDs is an error that lists them. Both take `--config`, `--state-dir`, `--usage-lookback-days` and `--json`, make the same requests as `audit`, and never save or compare snapshots.
+Singular and plural names work. `get` matches an ID first, then a name (or a user's email); a name shared by several IDs is an error that lists them. Both take `--config`, `--state`, `--state-dir`, `--usage-lookback-days` and `--json`. Without `--state`, they save nothing; with `--state`, they record runs and requests in `provaud.db` but still never save or compare snapshots.
 
 ## Flags
 
@@ -105,16 +105,17 @@ Singular and plural names work. `get` matches an ID first, then a name (or a use
 | `--max-age-days N` | 90 | Flag keys created more than N days ago |
 | `--expiry-days N` | 14 | Flag keys expiring within N days |
 | `--usage-lookback-days N\|max` | `max(90, stale-days + 3)` | Days of Anthropic usage history to read, or `max` (up to 364 days, from 2026-01-01), without changing `--stale-days`. Must be at least `stale-days + 3` or `max`. Each extra 31 days adds requests to both `/analytics/usage` and `/analytics/cost`. |
-| `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots and the request database are saved |
+| `--state` | off | Save snapshots (`audit` only) and record runs and requests in `provaud.db` |
+| `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots and the request database are saved (requires `--state`) |
 | `--json` | off | Print the full report as JSON |
 
-The three threshold flags apply to `audit` only.
+The three threshold flags apply to `audit` only. Without `--state`, no snapshot or database is created; `audit` notes in text output that changes were not checked and omits `changes` from `--json`.
 
 Exit codes: `0` the command ran (with or without findings), `1` it failed or `get` found nothing, `2` bad usage.
 
-`PROVAUD_LOG_PATH` and `PROVAUD_LOG_LEVEL` (`debug`, `info`, `warn`, `error`) control the local log, which defaults to `provaud.log` in the default state directory.
+`PROVAUD_LOG_PATH` and `PROVAUD_LOG_LEVEL` (`debug`, `info`, `warn`, `error`) control the local log, which is always written (even without `--state`) and defaults to `provaud.log` in the default state directory.
 
-Every run and provider request is recorded in `provaud.db` in the state directory, without headers, credentials or response bodies. `--state-dir` sets its location; without the flag, `PROVAUD_DB` can name another file.
+With `--state`, every run and provider request is recorded in `provaud.db` in the state directory, without headers, credentials or response bodies. `--state-dir` sets its location (and requires `--state`); without `--state-dir`, `PROVAUD_DB` can name another file (`PROVAUD_DB` is ignored unless `--state` is set).
 
 ## Findings
 

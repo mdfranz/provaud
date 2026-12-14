@@ -24,9 +24,9 @@ func TestSnapshotDiff(t *testing.T) {
 			"hash": "key_EXAMPLE_MOVED", "label": "example-masked-hint", "expires_at": "2026-02-01T00:00:00Z",
 		},
 	}
-	r := runWithState(t, baseline, testrouter.Key, stateHome, "--json")
+	r := runWithState(t, baseline, testrouter.Key, stateHome, "--state", "--json")
 	first := readReport(t, r)
-	if first.Changes.Status != model.SnapshotNoBaseline || first.Changes.BaselineAt != nil || first.Changes.Note == "" {
+	if first.Changes == nil || first.Changes.Status != model.SnapshotNoBaseline || first.Changes.BaselineAt != nil || first.Changes.Note == "" {
 		t.Fatalf("first comparison: %+v", first.Changes)
 	}
 	files := snapshotFiles(t, stateDir)
@@ -59,9 +59,9 @@ func TestSnapshotDiff(t *testing.T) {
 		},
 		"example-metered": {"usage": 2, "byok_usage": 1},
 	}
-	report := readReport(t, runWithState(t, current, testrouter.Key, stateHome, "--json"))
+	report := readReport(t, runWithState(t, current, testrouter.Key, stateHome, "--state", "--json"))
 	diff := report.Changes
-	if diff.Status != model.SnapshotCompared || diff.BaselineAt == nil ||
+	if diff == nil || diff.Status != model.SnapshotCompared || diff.BaselineAt == nil ||
 		len(diff.New) != 1 || len(diff.Vanished) != 1 || len(diff.Changed) != 1 {
 		t.Fatalf("comparison: %+v", diff)
 	}
@@ -90,7 +90,7 @@ func TestSnapshotDiff(t *testing.T) {
 
 func TestSnapshotScopeAndEmptyWorkspace(t *testing.T) {
 	stateDir, stateHome := t.TempDir(), t.TempDir()
-	flags := []string{"--json", "--state-dir", stateDir}
+	flags := []string{"--json", "--state", "--state-dir", stateDir}
 	scoped := testrouter.New(t)
 	scoped.WorkspaceScoped = true
 	scoped.Keys[""] = []string{"example-scoped"}
@@ -131,7 +131,7 @@ func TestIncompleteCollectionDoesNotSaveSnapshot(t *testing.T) {
 	baseline := testrouter.New(t)
 	baseline.Workspaces = []string{"example-a"}
 	baseline.Keys["example-a"] = []string{"example-key"}
-	r := runWithState(t, baseline, testrouter.Key, stateHome)
+	r := runWithState(t, baseline, testrouter.Key, stateHome, "--state")
 	if r.code != 0 || !strings.Contains(r.out, "No previous snapshot") {
 		t.Fatalf("first run: %+v", r)
 	}
@@ -145,7 +145,7 @@ func TestIncompleteCollectionDoesNotSaveSnapshot(t *testing.T) {
 			responses = []testrouter.Failure{page, page, {Status: 200, Body: `{"data":[]}`}}
 		}
 		incomplete.Failures[endpoint] = append(responses, testrouter.Failure{Status: 403, Message: "permission changed"})
-		r := runWithState(t, incomplete, testrouter.Key, stateHome, "--json")
+		r := runWithState(t, incomplete, testrouter.Key, stateHome, "--state", "--json")
 		if r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "permission changed") {
 			t.Fatalf("incomplete collection on %s: %+v", endpoint, r)
 		}
@@ -158,8 +158,8 @@ func TestIncompleteCollectionDoesNotSaveSnapshot(t *testing.T) {
 func readReport(t *testing.T, r result) model.Report {
 	t.Helper()
 	var report model.Report
-	if r.code != 0 || json.Unmarshal([]byte(r.out), &report) != nil || report.Changes == nil {
-		t.Fatalf("expected a JSON snapshot report: %+v", r)
+	if r.code != 0 || json.Unmarshal([]byte(r.out), &report) != nil {
+		t.Fatalf("expected a JSON report: %+v", r)
 	}
 	return report
 }

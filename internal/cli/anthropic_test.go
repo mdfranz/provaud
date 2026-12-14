@@ -138,9 +138,12 @@ func TestAnthropicDiffAndOrganization(t *testing.T) {
 		exampleKey("key_EXAMPLE_A", "example-a", "active", nil),
 		exampleKey("key_EXAMPLE_B", "example-b", "active", nil),
 	}
-	first := runAnthropic(t, s, stateHome, "--json")
-	if first.code != 0 || readReport(t, first).Changes.Status != model.SnapshotNoBaseline {
+	first := runAnthropic(t, s, stateHome, "--state", "--json")
+	if first.code != 0 {
 		t.Fatalf("first run: %d %s", first.code, first.errOut)
+	}
+	if firstReport := readReport(t, first); firstReport.Changes == nil || firstReport.Changes.Status != model.SnapshotNoBaseline {
+		t.Fatalf("first changes: %+v", firstReport.Changes)
 	}
 
 	s.Keys = []map[string]any{
@@ -149,10 +152,10 @@ func TestAnthropicDiffAndOrganization(t *testing.T) {
 		}),
 		exampleKey("key_EXAMPLE_C", "example-c", "active", nil),
 	}
-	second := runAnthropic(t, s, stateHome, "--json")
+	second := runAnthropic(t, s, stateHome, "--state", "--json")
 	diff := readReport(t, second).Changes
 	// No workspace overlaps the baseline, which must not skip the comparison.
-	if diff.Status != model.SnapshotCompared || len(diff.New) != 1 || len(diff.Vanished) != 1 || len(diff.Changed) != 1 ||
+	if diff == nil || diff.Status != model.SnapshotCompared || len(diff.New) != 1 || len(diff.Vanished) != 1 || len(diff.Changed) != 1 ||
 		!slices.Equal(diff.Changed[0].Fields, []string{"status", "disabled", "container_id"}) {
 		t.Fatalf("comparison: %+v", diff)
 	}
@@ -169,7 +172,7 @@ func TestAnthropicDiffAndOrganization(t *testing.T) {
 		t.Fatalf("expected two saved snapshots, got %d", len(before))
 	}
 	s.OrgID = "org_OTHER"
-	other := runAnthropic(t, s, stateHome)
+	other := runAnthropic(t, s, stateHome, "--state")
 	if other.code != 1 || !strings.Contains(other.errOut, "different organization") || other.out != "" {
 		t.Errorf("other organization: %d %q", other.code, other.errOut)
 	}

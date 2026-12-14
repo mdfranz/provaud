@@ -23,7 +23,7 @@ const usage = `usage: provaud audit [target|provider] [flags]
        provaud list <target|provider> <object> [flags]
        provaud get <target|provider> <object> <id|name> [flags]
 
-audit checks provider API keys and reports changes since the last audit. list
+audit checks provider API keys and, with --state, reports changes since the last audit. list
 shows every object of one kind and get shows one. Read-only.
 
 objects: keys, workspaces (or projects), users
@@ -39,8 +39,9 @@ objects: keys, workspaces (or projects), users
   --usage-lookback-days N|max
                              days of Anthropic usage history to read, or "max"
                              (default: at least 90, covering --stale-days)
-  --state-dir DIR            store snapshots and the request database under DIR
-                             (default: XDG state directory)
+  --state                    save snapshots (audit only) and record runs and requests in provaud.db
+  --state-dir DIR            store snapshots and the request database under DIR (requires --state;
+                             default: XDG state directory)
   --json                     print the result as JSON
 
 The --stale-days, --max-age-days and --expiry-days flags apply to audit only.
@@ -61,6 +62,7 @@ type options struct {
 	configPath    string
 	thresholds    model.Thresholds
 	usageLookback int
+	state         bool
 	stateDir      string
 	json          bool
 }
@@ -89,6 +91,7 @@ func parse(args []string) (options, error) {
 	}
 	var usageLookbackStr string
 	fs.StringVar(&usageLookbackStr, "usage-lookback-days", "", "")
+	fs.BoolVar(&o.state, "state", false, "")
 	fs.StringVar(&o.stateDir, "state-dir", "", "")
 	fs.BoolVar(&o.json, "json", false, "")
 	positional, err := parseInterleaved(fs, args[1:])
@@ -124,6 +127,9 @@ func parse(args []string) (options, error) {
 			}
 			o.usageLookback = n
 		}
+	}
+	if o.stateDir != "" && !o.state {
+		return o, errors.New("--state-dir requires --state")
 	}
 	return o, nil
 }
@@ -256,50 +262,54 @@ func execute(ctx context.Context, opts options, targets []config.Target, multi b
 	if opts.usageLookback != 0 {
 		o.UsageLookbackDays = opts.usageLookback
 	}
-	// Only audit keeps snapshots: without a state directory, list and get
-	// neither save one nor move the baseline of the next audit.
+	// Only audit with --state keeps snapshots; list and get never save or
+	// compare them. Without --state, no snapshot or request database is used.
 	o.StateDir = ""
-	if opts.command == cmdAudit {
+	if opts.state && opts.command == cmdAudit {
 		o.StateDir, err = config.StateDir(opts.stateDir, env.Getenv)
 		if err != nil {
 			return err
 		}
 	}
-	if o.Store == nil {
-		dbPath, err := store.DBPath(opts.stateDir, env.Getenv)
-		if err != nil {
-			return err
-		}
-		st, err := store.OpenSQLite(dbPath)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = st.Close() }()
-		o.Store = st
-	}
 	now := time.Now
 	if o.Now != nil {
 		now = o.Now
 	}
-	if err := o.Store.StartRun(ctx, store.Run{
-		RunID:     runID,
-		StartedAt: now().UTC(),
-		Version:   buildVersion(),
-		Outcome:   "running",
-	}); err != nil {
-		return err
+	if opts.state {
+		if o.Store == nil {
+			dbPath, err := store.DBPath(opts.stateDir, env.Getenv)
+			if err != nil {
+				return err
+			}
+			st, err := store.OpenSQLite(dbPath)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = st.Close() }()
+			o.Store = st
+		}
+		if err := o.Store.StartRun(ctx, store.Run{
+			RunID:     runID,
+			StartedAt: now().UTC(),
+			Version:   buildVersion(),
+			Outcome:   "running",
+		}); err != nil {
+			return err
+		}
+		defer func() {
+			outcome := "ok"
+			if err != nil {
+				outcome = "error"
+			}
+			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if ferr := o.Store.FinishRun(fctx, runID, now().UTC(), outcome); ferr != nil {
+				log.Warn("finish run record failed", "error", ferr.Error())
+			}
+		}()
+	} else {
+		o.Store = nil
 	}
-	defer func() {
-		outcome := "ok"
-		if err != nil {
-			outcome = "error"
-		}
-		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if ferr := o.Store.FinishRun(fctx, runID, now().UTC(), outcome); ferr != nil {
-			log.Warn("finish run record failed", "error", ferr.Error())
-		}
-	}()
 	if !multi {
 		report, err := app.AuditTarget(ctx, targets[0], opts.thresholds, o)
 		if err != nil {
