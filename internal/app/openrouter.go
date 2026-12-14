@@ -32,6 +32,9 @@ type Options struct {
 	RunID         string
 	Store         store.StateStore
 	TargetOptions func(config.Target, Options) Options
+	// UsageLookbackDays overrides how many days of provider usage history to read.
+	// Zero selects the provider default; UsageLookbackMax reads as far back as the API allows.
+	UsageLookbackDays int
 }
 
 func wrapTransport(base http.RoundTripper, log *slog.Logger, t config.Target, o Options) (http.RoundTripper, *store.RecordingTransport) {

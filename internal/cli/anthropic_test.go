@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,11 @@ import (
 
 func runAnthropic(t *testing.T, s *testanthropic.Server, stateHome string, args ...string) result {
 	t.Helper()
+	return runAnthropicAt(t, s, stateHome, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), args...)
+}
+
+func runAnthropicAt(t *testing.T, s *testanthropic.Server, stateHome string, now time.Time, args ...string) result {
+	t.Helper()
 	env := map[string]string{
 		"ANTHROPIC_ADMIN_KEY": testanthropic.Key,
 		"ANTHROPIC_API_KEY":   "sk-ant-api03-EXAMPLE",
@@ -29,7 +35,7 @@ func runAnthropic(t *testing.T, s *testanthropic.Server, stateHome string, args 
 	code := Run(context.Background(), append([]string{"audit", "anthropic"}, args...), Env{
 		Getenv: func(k string) string { return env[k] }, Stdout: &out, Stderr: &errOut,
 		App: app.Options{
-			Now: func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) },
+			Now: func() time.Time { return now },
 			Anthropic: anthropic.Options{
 				BaseURL: s.URL, Sleep: func(context.Context, time.Duration) error { return nil },
 			},
@@ -482,5 +488,252 @@ func TestAnthropicOrgEndpoints403DegradesToGaps(t *testing.T) {
 		if !strings.Contains(gaps, want) {
 			t.Errorf("gaps missing %q: %s", want, gaps)
 		}
+	}
+}
+
+type analyticsSpan struct {
+	start time.Time
+	end   time.Time
+}
+
+func analyticsSpans(t *testing.T, requests []string, path string) []analyticsSpan {
+	t.Helper()
+	var spans []analyticsSpan
+	for _, req := range requests {
+		_, target, ok := strings.Cut(req, " ")
+		if !ok {
+			continue
+		}
+		u, err := url.Parse(target)
+		if err != nil {
+			t.Fatalf("parse request %q: %v", req, err)
+		}
+		if u.Path != path {
+			continue
+		}
+		q := u.Query()
+		start, err := time.Parse(time.RFC3339, q.Get("starting_at"))
+		if err != nil {
+			t.Fatalf("parse starting_at in %q: %v", req, err)
+		}
+		end, err := time.Parse(time.RFC3339, q.Get("ending_at"))
+		if err != nil {
+			t.Fatalf("parse ending_at in %q: %v", req, err)
+		}
+		if end.Sub(start) > 31*24*time.Hour || !start.Before(end) {
+			t.Errorf("invalid span in %q: %v..%v", req, start, end)
+		}
+		spans = append(spans, analyticsSpan{start: start, end: end})
+	}
+	return spans
+}
+
+func assertContiguousSpans(t *testing.T, spans []analyticsSpan, wantCount int, wantStart, wantEnd time.Time) {
+	t.Helper()
+	if len(spans) != wantCount {
+		t.Fatalf("got %d spans, want %d: %+v", len(spans), wantCount, spans)
+	}
+	if !spans[0].start.Equal(wantStart) {
+		t.Errorf("first span starts at %v, want %v", spans[0].start, wantStart)
+	}
+	for i := 1; i < len(spans); i++ {
+		if !spans[i].start.Equal(spans[i-1].end) {
+			t.Errorf("span %d starts at %v, previous ended at %v", i, spans[i].start, spans[i-1].end)
+		}
+	}
+	if !spans[len(spans)-1].end.Equal(wantEnd) {
+		t.Errorf("last span ends at %v, want %v", spans[len(spans)-1].end, wantEnd)
+	}
+}
+
+func TestAnthropicUsageLookbackLongWindow(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Keys = idleKeys("key_EXAMPLE_RECENT", "key_EXAMPLE_ANCIENT", "key_EXAMPLE_NONE")
+	s.Usage = []map[string]any{
+		testanthropic.Row("2026-02-15", "key_EXAMPLE_ANCIENT", "usage", 4),
+		testanthropic.Row("2026-11-20", "key_EXAMPLE_RECENT", "usage", 2),
+	}
+	s.Cost = []map[string]any{
+		testanthropic.Row("2026-02-15", "key_EXAMPLE_ANCIENT", "cost", "425.000000"),
+	}
+
+	// Default 90-day window cannot see February usage.
+	def := auditJSON(t, s)
+	if !def.Usage.Start.Equal(time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("default start = %v, want 2026-09-02", def.Usage.Start)
+	}
+	for _, k := range def.Keys {
+		if k.ID == "key_EXAMPLE_ANCIENT" && k.LastUsedAt != nil {
+			t.Errorf("default window unexpectedly saw ancient use: %v", k.LastUsedAt)
+		}
+	}
+	if got := staleKeys(def); !slices.Equal(got, []string{"key_EXAMPLE_ANCIENT", "key_EXAMPLE_NONE"}) {
+		t.Errorf("default stale = %v", got)
+	}
+
+	// Explicit 200-day window splits into 7 spans without changing stale-days.
+	before := len(s.Requests())
+	mid := auditJSON(t, s, "--usage-lookback-days", "200")
+	if !mid.Usage.Start.Equal(time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC)) || mid.Thresholds.StaleDays != 30 {
+		t.Errorf("200-day window: start=%v stale=%d", mid.Usage.Start, mid.Thresholds.StaleDays)
+	}
+	midReqs := s.Requests()[before:]
+	assertContiguousSpans(t, analyticsSpans(t, midReqs, "/v1/organizations/analytics/usage"), 7,
+		time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+	assertContiguousSpans(t, analyticsSpans(t, midReqs, "/v1/organizations/analytics/cost"), 7,
+		time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+
+	// Max lookback hits the 2026-01-01 floor and recovers February usage and cost
+	// while keeping --stale-days at 30.
+	before = len(s.Requests())
+	maxReport := auditJSON(t, s, "--usage-lookback-days", "max")
+	floor := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	if maxReport.Usage == nil || !maxReport.Usage.Start.Equal(floor) || !maxReport.Usage.Complete || !maxReport.Usage.CostAvailable {
+		t.Fatalf("max usage window: %+v", maxReport.Usage)
+	}
+	if maxReport.Thresholds.StaleDays != 30 {
+		t.Errorf("stale threshold changed: %d", maxReport.Thresholds.StaleDays)
+	}
+	maxReqs := s.Requests()[before:]
+	assertContiguousSpans(t, analyticsSpans(t, maxReqs, "/v1/organizations/analytics/usage"), 11, floor, end)
+	assertContiguousSpans(t, analyticsSpans(t, maxReqs, "/v1/organizations/analytics/cost"), 11, floor, end)
+
+	if got := staleKeys(maxReport); !slices.Equal(got, []string{"key_EXAMPLE_ANCIENT", "key_EXAMPLE_NONE"}) {
+		t.Errorf("max lookback stale = %v", got)
+	}
+	wantLastUsed := time.Date(2026, 2, 16, 0, 0, 0, 0, time.UTC)
+	for _, k := range maxReport.Keys {
+		switch k.ID {
+		case "key_EXAMPLE_ANCIENT":
+			if k.LastUsedAt == nil || !k.LastUsedAt.Equal(wantLastUsed) || k.LastUsedSource != model.LastUsedInferred {
+				t.Errorf("ancient last used: %v (%s)", k.LastUsedAt, k.LastUsedSource)
+			}
+			if k.UsageUSD == nil || *k.UsageUSD != 4.25 {
+				t.Errorf("ancient cost: %v, want 4.25", k.UsageUSD)
+			}
+			var staleDetail string
+			for _, f := range k.Findings {
+				if f.Check == "stale" {
+					staleDetail = f.Detail
+				}
+			}
+			if !strings.Contains(staleDetail, "idle ") {
+				t.Errorf("ancient stale detail = %q, want idle days", staleDetail)
+			}
+		case "key_EXAMPLE_NONE":
+			if k.LastUsedAt != nil {
+				t.Errorf("none last used: %v", k.LastUsedAt)
+			}
+		}
+	}
+
+	txt := runAnthropic(t, s, t.TempDir(), "--usage-lookback-days", "max")
+	if txt.code != 0 || !strings.Contains(txt.out, "COST 334d") {
+		t.Errorf("text output missing COST 334d: code=%d\n%s", txt.code, txt.out)
+	}
+}
+
+func TestAnthropicUsageLookback364DayCap(t *testing.T) {
+	now := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+	wantStart := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	wantEnd := time.Date(2027, 6, 2, 0, 0, 0, 0, time.UTC)
+
+	for _, arg := range []string{"max", "400"} {
+		t.Run(arg, func(t *testing.T) {
+			s := testanthropic.New(t)
+			s.Refreshed = "2027-06-01T00:00:00Z"
+			s.Keys = idleKeys("key_EXAMPLE_IN_CAP", "key_EXAMPLE_BEFORE_CAP")
+			s.Usage = []map[string]any{
+				testanthropic.Row("2026-05-01", "key_EXAMPLE_BEFORE_CAP", "usage", 1),
+				testanthropic.Row("2026-06-10", "key_EXAMPLE_IN_CAP", "usage", 1),
+			}
+			r := runAnthropicAt(t, s, t.TempDir(), now, "--usage-lookback-days", arg, "--json")
+			if r.code != 0 {
+				t.Fatalf("exit %d: %s", r.code, r.errOut)
+			}
+			report := readReport(t, r)
+			if report.Usage == nil || !report.Usage.Start.Equal(wantStart) || !report.Usage.Complete {
+				t.Fatalf("usage window = %+v, want start %v", report.Usage, wantStart)
+			}
+			if report.Thresholds.StaleDays != 30 {
+				t.Errorf("stale threshold = %d, want 30", report.Thresholds.StaleDays)
+			}
+			assertContiguousSpans(t, analyticsSpans(t, s.Requests(), "/v1/organizations/analytics/usage"), 12, wantStart, wantEnd)
+			assertContiguousSpans(t, analyticsSpans(t, s.Requests(), "/v1/organizations/analytics/cost"), 12, wantStart, wantEnd)
+
+			wantUsed := time.Date(2026, 6, 11, 0, 0, 0, 0, time.UTC)
+			for _, k := range report.Keys {
+				switch k.ID {
+				case "key_EXAMPLE_IN_CAP":
+					if k.LastUsedAt == nil || !k.LastUsedAt.Equal(wantUsed) {
+						t.Errorf("in-cap last used = %v, want %v", k.LastUsedAt, wantUsed)
+					}
+				case "key_EXAMPLE_BEFORE_CAP":
+					if k.LastUsedAt != nil {
+						t.Errorf("before-cap last used = %v, want nil", k.LastUsedAt)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestAnthropicUsageLookbackIncompleteCoverage(t *testing.T) {
+	s := testanthropic.New(t)
+	s.Refreshed = "2026-11-01T00:00:00Z"
+	s.Keys = idleKeys("key_EXAMPLE_IDLE")
+	report := auditJSON(t, s, "--usage-lookback-days", "max")
+	if report.Usage == nil || !report.Usage.Start.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) ||
+		report.Usage.Complete || report.Usage.CostAvailable {
+		t.Fatalf("window = %+v", report.Usage)
+	}
+	if got := staleKeys(report); got != nil {
+		t.Errorf("stale = %v, want none when incomplete", got)
+	}
+	if report.Keys[0].LastUsedAt != nil {
+		t.Errorf("last used = %v, want nil", report.Keys[0].LastUsedAt)
+	}
+	if gaps := strings.Join(report.Coverage.Gaps, "\n"); !strings.Contains(gaps, "stale") {
+		t.Errorf("gaps missing stale explanation: %s", gaps)
+	}
+	txt := runAnthropic(t, s, t.TempDir(), "--usage-lookback-days", "max")
+	if txt.code != 0 || !strings.Contains(txt.out, "unknown") || strings.Contains(txt.out, "none to ") {
+		t.Errorf("text output should show unknown when incomplete:\n%s", txt.out)
+	}
+}
+
+func TestAnthropicUsageLookbackValidation(t *testing.T) {
+	badArgs := [][]string{
+		{"--usage-lookback-days", "10"},
+		{"--usage-lookback-days", "30"},
+		{"--stale-days", "60", "--usage-lookback-days", "62"},
+		{"--usage-lookback-days", "0"},
+		{"--usage-lookback-days", "-1"},
+		{"--usage-lookback-days", "abc"},
+		{"--usage-lookback-days", "40000"},
+	}
+	for _, args := range badArgs {
+		s := testanthropic.New(t)
+		r := runAnthropic(t, s, t.TempDir(), args...)
+		if r.code != 2 || len(s.Requests()) != 0 {
+			t.Errorf("%v: code=%d reqs=%d err=%q", args, r.code, len(s.Requests()), r.errOut)
+		}
+	}
+
+	s := testanthropic.New(t)
+	s.Keys = idleKeys("key_EXAMPLE")
+	exact := auditJSON(t, s, "--stale-days", "30", "--usage-lookback-days", "33")
+	if !exact.Usage.Start.Equal(time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("exact min lookback start = %v, want 2026-10-29", exact.Usage.Start)
+	}
+
+	// --stale-days 400 with --usage-lookback-days max is accepted; coverage stays honest.
+	over := auditJSON(t, s, "--stale-days", "400", "--usage-lookback-days", "max")
+	if !over.Usage.Start.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("400/max start = %v, want 2026-01-01", over.Usage.Start)
+	}
+	if got := staleKeys(over); got != nil {
+		t.Errorf("400/max stale = %v, want nil", got)
 	}
 }

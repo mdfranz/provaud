@@ -196,11 +196,13 @@ func Row(day, keyID, metric string, value any) map[string]any {
 	}
 }
 
+var earliestUsage = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
 func (s *Server) analytics(w http.ResponseWriter, r *http.Request, rows []map[string]any) {
 	q := r.URL.Query()
 	start, err1 := time.Parse(time.RFC3339, q.Get("starting_at"))
 	end, err2 := time.Parse(time.RFC3339, q.Get("ending_at"))
-	if err1 != nil || err2 != nil || !start.Before(end) || end.Sub(start) > 31*24*time.Hour ||
+	if err1 != nil || err2 != nil || start.Before(earliestUsage) || !start.Before(end) || end.Sub(start) > 31*24*time.Hour ||
 		q.Get("group_by[]") != "api_key_id" || q.Get("time_bucket_width") != "1d" ||
 		r.Header.Get("anthropic-beta") == "" {
 		s.fail(w, http.StatusBadRequest)

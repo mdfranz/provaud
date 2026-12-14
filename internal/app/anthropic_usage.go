@@ -15,13 +15,31 @@ const (
 	minLookbackDays = 90
 	// maxLookbackDays stays just inside the API's 365-day limit.
 	maxLookbackDays = 364
+	// UsageLookbackMax requests as much usage history as the provider API allows.
+	UsageLookbackMax = -1
 )
 
-// lookbackStart is the first day to query for a stale threshold.
-func lookbackStart(staleDays int, now time.Time) time.Time {
-	// The extra days keep the whole threshold in range when it is judged as of
-	// a data cutoff up to anthropic.MaxLag in the past.
-	days := min(max(minLookbackDays, staleDays+3), maxLookbackDays)
+// UsageLookbackMin returns the minimum lookback in days needed to cover
+// staleDays with headroom for analytics refresh lag and day truncation.
+func UsageLookbackMin(staleDays int) int {
+	return staleDays + 3
+}
+
+// lookbackStart is the first day to query for a stale threshold and optional
+// lookback override.
+func lookbackStart(staleDays, lookbackDays int, now time.Time) time.Time {
+	minNeeded := UsageLookbackMin(staleDays)
+	var days int
+	switch {
+	case lookbackDays < 0:
+		days = maxLookbackDays
+	case lookbackDays > 0:
+		days = min(max(lookbackDays, minNeeded), maxLookbackDays)
+	default:
+		// The extra days keep the whole threshold in range when it is judged as of
+		// a data cutoff up to anthropic.MaxLag in the past.
+		days = min(max(minLookbackDays, minNeeded), maxLookbackDays)
+	}
 	start := now.Truncate(day).Add(-time.Duration(days) * day)
 	if start.Before(anthropic.EarliestUsage) {
 		return anthropic.EarliestUsage
@@ -32,8 +50,8 @@ func lookbackStart(staleDays int, now time.Time) time.Time {
 // applyUsage fills in last use and cost from the analytics endpoints. When the
 // organization does not offer them it leaves the keys as they were and returns
 // nil with the reason.
-func applyUsage(ctx context.Context, c *anthropic.Client, keys []model.Key, staleDays int, now time.Time) (*model.UsageWindow, []string, string, error) {
-	start := lookbackStart(staleDays, now)
+func applyUsage(ctx context.Context, c *anthropic.Client, keys []model.Key, staleDays, lookbackDays int, now time.Time) (*model.UsageWindow, []string, string, error) {
+	start := lookbackStart(staleDays, lookbackDays, now)
 	// The end rounds down to a day, so ask through tomorrow to include today.
 	end := now.Truncate(day).Add(day)
 
