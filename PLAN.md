@@ -105,6 +105,13 @@ Rather than dumping raw vendor JSON, `provaud` will normalize collected data int
 
 * **Why we collect it (audit questions answered):**
   * **Silent deletion & drift detection:** On **Doubleword** (`live`), deleting a key removes it completely from subsequent listings with no deletion marker, timestamp, or actor. On **OpenRouter**, there is no audit log endpoint to show who created, changed, or deleted a key. Saving normalized point-in-time snapshots locally lets `provaud` diff runs to detect vanished keys, newly appeared keys, and limit/status changes (while noting that keys created and deleted between runs are still missed).
+  * **History of what providers forget:** Providers drop data a later audit needs: OpenAI returns no `last_used_at` once a key is deleted (`live`), and a key that vanishes takes its dates with it. Snapshots are the only record of these values.
+* **What a snapshot keeps:**
+  * Each key's full normalized record (§2.1), as the report shows it: identity, `name`, `key_hint`, `key_class`, container ID and name, `created_by`, owner ID, type, name and email, `status`, `disabled`, `created_at`, `last_used_at`, `last_used_source`, `expires_at`, spend limit, and the findings of that run. `key_hint` is the provider's redacted value and holds no secret.
+  * Per-key usage and cost are not kept.
+  * A key whose `last_used_at` the provider stops returning keeps its last known value, marked as carried forward from an earlier snapshot.
+* **What a diff reports:** new, vanished, and changed keys, where a change is to identity, name, container, owner, status, expiry, or spend limit. `last_used_at` and findings are stored but are not changes: they move on almost every run.
+* **Never stored:** raw response bodies or headers, and credentials. Everything a snapshot needs is in the normalized record.
 
 ---
 
@@ -367,7 +374,7 @@ The two serve different purposes: the database is the durable record of what `pr
 | `runs` | `run_id`, `started_at`, `finished_at`, `version`, `outcome` |
 | `requests` | `run_id`, `target`, `provider`, `org_id`, `started_at`, `method`, `host`, `path`, `params`, `attempt`, `status_code`, `duration_ms`, `response_bytes`, `error_code` |
 
-* **Never stored:** request or response headers, credentials, or response bodies.
+* **Never stored:** request or response headers, credentials, or response bodies. Normalized key data lives in snapshots (§2.6), not in raw form here.
 * **`requests.params` PII boundary:** `requests.params` stores raw query parameters locally (which may include PII such as `actor_emails[]`) and is protected by the `0600` local-only database boundary.
 * **One capture point:** requests are recorded by a shared `http.RoundTripper` that provider clients use, so no provider can skip it and each retry is its own row.
 * **Behind an interface:** `internal/store` is the only package that imports SQL. Schema changes are versioned migrations from the first release.
