@@ -18,6 +18,8 @@ flowchart TD
 
 ## Package map
 
+See the [command tree guide](cmd/IMPL.md) and [internal package guide](internal/IMPL.md) for directory-level entry points.
+
 | Package | Responsibility |
 | --- | --- |
 | [cmd/provaud](cmd/provaud/IMPL.md) | Process entry point and interrupt cancellation |
