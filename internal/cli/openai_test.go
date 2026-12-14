@@ -298,6 +298,21 @@ func exampleOwners(t *testing.T) *testopenai.Server {
 	return s
 }
 
+// ownerOf returns the principal that owns key id, and whether there is one.
+func ownerOf(report model.Report, id string) (model.Principal, bool) {
+	for _, k := range report.Keys {
+		if k.ID != id {
+			continue
+		}
+		for _, p := range report.Principals {
+			if p.ID == k.OwnerID {
+				return p, true
+			}
+		}
+	}
+	return model.Principal{}, false
+}
+
 func TestOpenAIOwnerNames(t *testing.T) {
 	s := exampleOwners(t)
 	r := runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json")
@@ -305,22 +320,26 @@ func TestOpenAIOwnerNames(t *testing.T) {
 		t.Fatalf("exit %d: %s", r.code, r.errOut)
 	}
 	report := readReport(t, r)
-	want := map[string][3]string{ // owner ID, name, email
-		"key_EXAMPLE_USER":   {"user-EXAMPLE", "Example Person", "person@example.com"},
-		"key_EXAMPLE_BOT":    {"svc_EXAMPLE", "example-bot", ""},
-		"key_EXAMPLE_LEFT":   {"user-EXAMPLE-GONE", "", ""},
-		"key_EXAMPLE_INLINE": {"user-EXAMPLE-FORMER", "Former Person", "former@example.com"},
-		"key_EXAMPLE_ADMIN":  {"user-EXAMPLE-3", "Admin Person", "admin@example.com"},
+	want := map[string][4]string{ // owner name, email, type, status
+		"key_EXAMPLE_USER":   {"Example Person", "person@example.com", "user", "active"},
+		"key_EXAMPLE_BOT":    {"example-bot", "", "service_account", "active"},
+		"key_EXAMPLE_INLINE": {"Former Person", "former@example.com", "user", "former"},
+		"key_EXAMPLE_ADMIN":  {"Admin Person", "admin@example.com", "user", "active"},
 	}
-	if len(report.Keys) != len(want) {
-		t.Fatalf("%d keys, want %d", len(report.Keys), len(want))
-	}
-	for _, k := range report.Keys {
-		if got := [3]string{k.OwnerID, k.OwnerName, k.OwnerEmail}; got != want[k.ID] {
-			t.Errorf("%s: owner %v, want %v", k.ID, got, want[k.ID])
+	for id, w := range want {
+		p, ok := ownerOf(report, id)
+		if got := [4]string{p.Name, p.Email, p.Type, p.Status}; !ok || got != w || p.OrgID != "org-EXAMPLE" {
+			t.Errorf("%s: owner %+v, want %v", id, p, w)
 		}
 	}
-	if !slices.Contains(report.Coverage.Gaps, "1 key has an owner who is not a current user or service account: the owner ID is shown") {
+	if _, ok := ownerOf(report, "key_EXAMPLE_LEFT"); ok {
+		t.Error("an owner no list names should have no principal")
+	}
+	// Every user is listed, owner or not.
+	if !slices.ContainsFunc(report.Principals, func(p model.Principal) bool { return p.ID == "user-EXAMPLE-2" }) {
+		t.Errorf("principals lack a user who owns no key: %+v", report.Principals)
+	}
+	if !slices.Contains(report.Coverage.Gaps, "1 key has an owner who is not a known user or service account: the owner ID is shown") {
 		t.Errorf("no unresolved-owner gap: %v", report.Coverage.Gaps)
 	}
 	for _, req := range s.Requests() {
@@ -346,20 +365,20 @@ func TestOpenAIOwnerListsRefused(t *testing.T) {
 		t.Fatalf("exit %d: %s", r.code, r.errOut)
 	}
 	report := readReport(t, r)
-	for _, k := range report.Keys {
-		// Only the owner named by the key listing itself keeps a name.
-		named := k.ID == "key_EXAMPLE_INLINE"
-		if (k.OwnerName != "") != named || k.OwnerID == "" {
-			t.Errorf("%s: owner should be the bare ID unless the listing named it: %+v", k.ID, k.Key)
-		}
+	// Only the owner the key listing names is known, and its status is not.
+	if len(report.Principals) != 1 {
+		t.Fatalf("principals: %+v", report.Principals)
+	}
+	if p := report.Principals[0]; p.ID != "user-EXAMPLE-FORMER" || p.Name != "Former Person" || p.Status != "" {
+		t.Errorf("principal: %+v", p)
 	}
 	gaps := strings.Join(report.Coverage.Gaps, "\n")
-	for _, want := range []string{"user names are unavailable", "service account names are unavailable"} {
+	for _, want := range []string{"organization users are unavailable", "service accounts are unavailable"} {
 		if !strings.Contains(gaps, want) {
 			t.Errorf("gaps lack %q: %v", want, report.Coverage.Gaps)
 		}
 	}
-	if strings.Contains(gaps, "not a current user") {
+	if strings.Contains(gaps, "not a known user") {
 		t.Errorf("owners were reported missing though the lists could not be read: %v", report.Coverage.Gaps)
 	}
 
@@ -372,6 +391,7 @@ func TestOpenAIOwnerListsRefused(t *testing.T) {
 func TestOpenAIOwnerNamesInline(t *testing.T) {
 	s := testopenai.New(t)
 	s.Projects = []map[string]any{{"id": "proj_EXAMPLE", "name": "example-project", "status": "active"}}
+	s.Users = []map[string]any{{"id": "user-EXAMPLE", "name": "Example Person", "email": "person@example.com", "role": "owner"}}
 	s.ProjectKeys["proj_EXAMPLE"] = []map[string]any{
 		projectKey("key_EXAMPLE", map[string]any{"owner": map[string]any{
 			"type": "user", "user": map[string]any{"id": "user-EXAMPLE", "name": "Example Person", "email": "person@example.com"},
@@ -381,14 +401,14 @@ func TestOpenAIOwnerNamesInline(t *testing.T) {
 		}}),
 	}
 	report := readReport(t, runOpenAI(t, s, t.TempDir(), testopenai.Key, "--json"))
-	for _, k := range report.Keys {
-		if k.OwnerName == "" {
-			t.Errorf("%s: owner not named: %+v", k.ID, k.Key)
+	for _, id := range []string{"key_EXAMPLE", "key_EXAMPLE_BOT"} {
+		if p, ok := ownerOf(report, id); !ok || p.Name == "" {
+			t.Errorf("%s: owner not named: %+v", id, p)
 		}
 	}
 	for _, req := range s.Requests() {
-		if strings.Contains(req, "/users") || strings.Contains(req, "/service_accounts") {
-			t.Errorf("looked up owners the listing already named: %s", req)
+		if strings.Contains(req, "/service_accounts") {
+			t.Errorf("listed service accounts though the key listing named every owner: %s", req)
 		}
 	}
 }

@@ -51,8 +51,6 @@ type Key struct {
 	CreatedByType  string     `json:"created_by_type,omitempty"`
 	OwnerID        string     `json:"owner_id,omitempty"`
 	OwnerType      string     `json:"owner_type,omitempty"`
-	OwnerName      string     `json:"owner_name,omitempty"`
-	OwnerEmail     string     `json:"owner_email,omitempty"`
 	Status         string     `json:"status"`
 	Disabled       bool       `json:"disabled"`
 	CreatedAt      time.Time  `json:"created_at"`

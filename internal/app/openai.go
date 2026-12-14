@@ -10,6 +10,7 @@ import (
 
 	"github.com/mdfranz/provaud/internal/config"
 	"github.com/mdfranz/provaud/internal/model"
+	"github.com/mdfranz/provaud/internal/provider"
 	"github.com/mdfranz/provaud/internal/provider/openai"
 	"github.com/mdfranz/provaud/internal/store"
 )
@@ -35,7 +36,7 @@ var openAIGaps = []string{
 	"keys whose owner or redacted value OpenAI no longer retains are not listed",
 	"staleness is unknown for keys without a last-use timestamp",
 	"audit logs are not read: who created, changed or deleted a key, and whether audit logging is on, is unknown",
-	"spend limits, members and service accounts are not checked: review them in the OpenAI dashboard",
+	"spend limits, member roles and service accounts are not checked: review them in the OpenAI dashboard",
 }
 
 // AuditOpenAI lists every project's keys and the Admin keys and checks them.
@@ -86,6 +87,7 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 	var keys []model.Key
 	projectIDs := []string{}
 	listed := map[string]bool{}
+	inline := map[string]model.Principal{}
 	archived := 0
 	for _, p := range projects {
 		projectIDs = append(projectIDs, p.ID)
@@ -100,6 +102,9 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		}
 		for _, k := range projectKeys {
 			listed[k.ID] = true
+			if p, ok := inlineOwner(k); ok {
+				inline[p.ID] = p
+			}
 			keys = append(keys, normalizeProjectKey(t, org.ID, p, k, at))
 		}
 	}
@@ -124,19 +129,13 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		}
 		keys = append(keys, n)
 	}
-	owners, ownerGaps, err := openAIOwners(ctx, c, projects, keys)
+	meta := provider.TargetMeta{Target: t.Name, Provider: t.Provider, OrgID: org.ID}
+	principals, ownerGaps, err := openAIPrincipals(ctx, c, meta, projects, keys, inline)
 	if err != nil {
 		return model.Report{}, err
 	}
 	gaps := slices.Clone(openAIGaps)
 	gaps = append(gaps, ownerGaps...)
-	if n := nameOwners(keys, owners); n > 0 && len(ownerGaps) == 0 {
-		gap := fmt.Sprintf("%d keys have an owner who is not a current user or service account: the owner ID is shown", n)
-		if n == 1 {
-			gap = "1 key has an owner who is not a current user or service account: the owner ID is shown"
-		}
-		gaps = append(gaps, gap)
-	}
 	if archived > 0 {
 		noun := "projects"
 		if archived == 1 {
@@ -150,8 +149,9 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 
 	report := model.Report{
 		Target: t.Name, Provider: t.Provider, OrgID: org.ID, GeneratedAt: at, Thresholds: th,
-		Coverage: model.Coverage{Gaps: gaps, WorkspaceIDs: projectIDs},
-		Keys:     audit(keys, openAIChecker(admins), th, at),
+		Coverage:   model.Coverage{Gaps: gaps, WorkspaceIDs: projectIDs},
+		Keys:       audit(keys, openAIChecker(admins), th, at),
+		Principals: principals,
 		Posture: &model.Posture{
 			CredentialType: "admin_key",
 			Findings: []model.Finding{{
@@ -195,10 +195,9 @@ func normalizeProjectKey(t config.Target, orgID string, p openai.Project, k open
 	}
 	if o := k.Owner; o != nil {
 		n.OwnerType = o.Type
-		// Project keys carry the owner's name, and a user's email, inline.
 		for _, p := range []*openai.Principal{o.User, o.ServiceAccount} {
 			if p != nil {
-				n.OwnerID, n.OwnerName, n.OwnerEmail = p.ID, p.Name, p.Email
+				n.OwnerID = p.ID
 				break
 			}
 		}
