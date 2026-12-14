@@ -27,6 +27,23 @@ go run ./cmd/provaud audit openai
 
 Run `provaud audit` without a provider name to audit all configured targets (or all providers whose default environment variables are set when no config file is present).
 
+## List and get
+
+`list` shows every object of one kind and `get` shows all fields of one:
+
+```bash
+provaud list <target|provider> <object>
+provaud get <target|provider> <object> <id|name>
+```
+
+| Object | Also accepted | OpenRouter | Anthropic | OpenAI |
+| :--- | :--- | :--- | :--- | :--- |
+| `keys` | `key` | keys | keys | project and Admin keys |
+| `workspaces` | `projects`, `containers` | workspaces | workspaces | projects |
+| `users` | `principals` | workspace members | organization users | users and key owners |
+
+Singular and plural names work. `get` matches an ID first, then a name (or a user's email); a name shared by several IDs is an error that lists them. Both take `--config`, `--state-dir`, `--usage-lookback-days` and `--json`, make the same requests as `audit`, and never save or compare snapshots.
+
 ## Flags
 
 | Flag | Default | Meaning |
@@ -39,7 +56,9 @@ Run `provaud audit` without a provider name to audit all configured targets (or 
 | `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots and the request database are saved |
 | `--json` | off | Print the full report as JSON |
 
-Exit codes: `0` the audit ran (with or without findings), `1` it failed, `2` bad usage.
+The three threshold flags apply to `audit` only.
+
+Exit codes: `0` the command ran (with or without findings), `1` it failed or `get` found nothing, `2` bad usage.
 
 `PROVAUD_LOG_PATH` and `PROVAUD_LOG_LEVEL` (`debug`, `info`, `warn`, `error`) control the local log, which defaults to `provaud.log` in the default state directory.
 

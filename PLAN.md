@@ -12,7 +12,7 @@
 > 6. **State database and local logging.**
 > 7. **Pre-implementation verification backlog and open decisions.**
 >
-> **Explicitly deferred:** CLI subcommands/flags, interactive TUI views, remediation write flows, MCP tool schemas/transport, and external alerting/scheduling.
+> **Explicitly deferred:** CLI subcommands/flags beyond `audit`, `list` and `get` (§8), interactive TUI views, remediation write flows, MCP tool schemas/transport, and external alerting/scheduling.
 
 ---
 
@@ -442,5 +442,7 @@ One command, `provaud audit openrouter`, lists every API key in every workspace,
 * Snapshots: save each successful run and report new, vanished, and changed keys. A partial collection is never saved or diffed. `--state-dir` overrides the default under `$XDG_STATE_HOME/provaud/`.
 * Output: terminal table, or `--json`. Both state the blind spots (management keys are not listed; there is no audit log).
 * Standard library only, redacted secrets, local JSONL log (§6.2), tests against a fake server.
+
+**Added since:** `provaud list <target|provider> <object>` and `provaud get <target|provider> <object> <id|name>` show keys, workspaces (projects) and users. They run the same collection as `audit` but never save or compare snapshots.
 
 **Deferred:** source analytics (`country`, `app`, `origin`), budgets, members, organization settings, credits, config file, multiple targets, SQLite, MCP, TUI, remediation writes, and the other providers.

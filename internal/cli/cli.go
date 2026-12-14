@@ -20,8 +20,13 @@ import (
 )
 
 const usage = `usage: provaud audit [target|provider] [flags]
+       provaud list <target|provider> <object> [flags]
+       provaud get <target|provider> <object> <id|name> [flags]
 
-Audits provider API keys. Read-only.
+audit checks provider API keys and reports changes since the last audit. list
+shows every object of one kind and get shows one. Read-only.
+
+objects: keys, workspaces (or projects), users
 
   openrouter   needs OPENROUTER_MANAGEMENT_KEY
   anthropic    needs ANTHROPIC_ADMIN_KEY (a Console Admin key)
@@ -36,10 +41,22 @@ Audits provider API keys. Read-only.
                              (default: at least 90, covering --stale-days)
   --state-dir DIR            store snapshots and the request database under DIR
                              (default: XDG state directory)
-  --json                     print the full report as JSON
+  --json                     print the result as JSON
+
+The --stale-days, --max-age-days and --expiry-days flags apply to audit only.
 `
 
+// Commands.
+const (
+	cmdAudit = "audit"
+	cmdList  = "list"
+	cmdGet   = "get"
+)
+
 type options struct {
+	command       string
+	object        object
+	query         string // the ID or name get looks for
 	selector      string
 	configPath    string
 	thresholds    model.Thresholds
@@ -53,31 +70,29 @@ func parse(args []string) (options, error) {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		return o, flag.ErrHelp
 	}
-	if len(args) < 1 || args[0] != "audit" {
+	if len(args) < 1 || (args[0] != cmdAudit && args[0] != cmdList && args[0] != cmdGet) {
 		return o, errors.New("unknown command")
 	}
-	rest := args[1:]
-	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
-		o.selector = rest[0]
-		rest = rest[1:]
-	}
+	o.command = args[0]
+	o.thresholds = model.Thresholds{StaleDays: 30, MaxAgeDays: 90, ExpiryDays: 14}
 	fs := flag.NewFlagSet("provaud", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.configPath, "config", "", "")
-	fs.IntVar(&o.thresholds.StaleDays, "stale-days", 30, "")
-	fs.IntVar(&o.thresholds.MaxAgeDays, "max-age-days", 90, "")
-	fs.IntVar(&o.thresholds.ExpiryDays, "expiry-days", 14, "")
+	if o.command == cmdAudit {
+		fs.IntVar(&o.thresholds.StaleDays, "stale-days", o.thresholds.StaleDays, "")
+		fs.IntVar(&o.thresholds.MaxAgeDays, "max-age-days", o.thresholds.MaxAgeDays, "")
+		fs.IntVar(&o.thresholds.ExpiryDays, "expiry-days", o.thresholds.ExpiryDays, "")
+	}
 	var usageLookbackStr string
 	fs.StringVar(&usageLookbackStr, "usage-lookback-days", "", "")
 	fs.StringVar(&o.stateDir, "state-dir", "", "")
 	fs.BoolVar(&o.json, "json", false, "")
-	if err := fs.Parse(rest); err != nil {
+	positional, err := parseInterleaved(fs, args[1:])
+	if err != nil {
 		return o, err
 	}
-	if o.selector == "" && fs.NArg() == 1 {
-		o.selector = fs.Arg(0)
-	} else if fs.NArg() > 0 {
-		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	if err := o.setPositional(positional); err != nil {
+		return o, err
 	}
 	// The upper bound keeps the value within a time.Duration.
 	for _, n := range []int{o.thresholds.StaleDays, o.thresholds.MaxAgeDays, o.thresholds.ExpiryDays} {
@@ -106,6 +121,63 @@ func parse(args []string) (options, error) {
 	return o, nil
 }
 
+// parseInterleaved parses flags wherever they appear and returns the other
+// arguments in order.
+func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return positional, nil
+		}
+		// After "--", nothing is a flag.
+		if n := len(args) - len(rest); n > 0 && args[n-1] == "--" {
+			return append(positional, rest...), nil
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
+	}
+}
+
+func (o *options) setPositional(args []string) error {
+	want := 1 // audit takes an optional selector
+	switch o.command {
+	case cmdList:
+		want = 2
+	case cmdGet:
+		want = 3
+	}
+	if len(args) > want {
+		return fmt.Errorf("unexpected argument %q", args[want])
+	}
+	if o.command != cmdAudit && len(args) < want {
+		if o.command == cmdList {
+			return errors.New("list needs a target or provider and an object")
+		}
+		return errors.New("get needs a target or provider, an object and an ID or name")
+	}
+	if len(args) > 0 {
+		o.selector = args[0]
+	}
+	if len(args) > 1 {
+		obj, ok := parseObject(args[1])
+		if !ok {
+			return fmt.Errorf("unknown object %q", args[1])
+		}
+		o.object = obj
+	}
+	if len(args) > 2 {
+		o.query = args[2]
+	}
+	if o.command != cmdAudit && (o.selector == "" || (o.command == cmdGet && o.query == "")) {
+		return errors.New("arguments must not be empty")
+	}
+	return nil
+}
+
 // Env is the process environment, injectable for tests.
 type Env struct {
 	Getenv         func(string) string
@@ -114,8 +186,8 @@ type Env struct {
 	App app.Options
 }
 
-// Run executes a command and returns the process exit code: 0 when the audit
-// ran (with or without findings), 1 on failure, 2 on bad usage.
+// Run executes a command and returns the process exit code: 0 when it ran (with
+// or without findings), 1 on failure or when get finds nothing, 2 on bad usage.
 func Run(ctx context.Context, args []string, env Env) int {
 	if env.Getenv == nil {
 		env.Getenv = func(string) string { return "" }
@@ -144,14 +216,14 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return 1
 	}
 	multi := opts.selector == "" || len(selected) > 1
-	if err := runAudit(ctx, opts, selected, multi, env); err != nil {
+	if err := execute(ctx, opts, selected, multi, env); err != nil {
 		_, _ = fmt.Fprintln(env.Stderr, "provaud:", err)
 		return 1
 	}
 	return 0
 }
 
-func runAudit(ctx context.Context, opts options, targets []config.Target, multi bool, env Env) (err error) {
+func execute(ctx context.Context, opts options, targets []config.Target, multi bool, env Env) (err error) {
 	path, err := logging.Path(env.Getenv)
 	if err != nil {
 		return err
@@ -177,9 +249,14 @@ func runAudit(ctx context.Context, opts options, targets []config.Target, multi 
 	if opts.usageLookback != 0 {
 		o.UsageLookbackDays = opts.usageLookback
 	}
-	o.StateDir, err = config.StateDir(opts.stateDir, env.Getenv)
-	if err != nil {
-		return err
+	// Only audit keeps snapshots: without a state directory, list and get
+	// neither save one nor move the baseline of the next audit.
+	o.StateDir = ""
+	if opts.command == cmdAudit {
+		o.StateDir, err = config.StateDir(opts.stateDir, env.Getenv)
+		if err != nil {
+			return err
+		}
 	}
 	if o.Store == nil {
 		dbPath, err := store.DBPath(opts.stateDir, env.Getenv)
@@ -221,6 +298,11 @@ func runAudit(ctx context.Context, opts options, targets []config.Target, multi 
 		if err != nil {
 			return err
 		}
+		if opts.command != cmdAudit {
+			return writeInventory(env.Stdout, opts, []model.TargetResult{
+				{Target: targets[0].Name, Provider: targets[0].Provider, Report: &report},
+			})
+		}
 		if opts.json {
 			return writeJSON(env.Stdout, report)
 		}
@@ -228,7 +310,11 @@ func runAudit(ctx context.Context, opts options, targets []config.Target, multi 
 	}
 
 	multiReport := app.AuditTargets(ctx, targets, opts.thresholds, o)
-	if opts.json {
+	if opts.command != cmdAudit {
+		if err := writeInventory(env.Stdout, opts, multiReport.Targets); err != nil {
+			return err
+		}
+	} else if opts.json {
 		if err := writeMultiJSON(env.Stdout, multiReport); err != nil {
 			return err
 		}
