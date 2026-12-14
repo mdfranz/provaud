@@ -124,7 +124,19 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		}
 		keys = append(keys, n)
 	}
+	owners, ownerGaps, err := openAIOwners(ctx, c, projects)
+	if err != nil {
+		return model.Report{}, err
+	}
 	gaps := slices.Clone(openAIGaps)
+	gaps = append(gaps, ownerGaps...)
+	if n := nameOwners(keys, owners); n > 0 && len(ownerGaps) == 0 {
+		gap := fmt.Sprintf("%d keys have an owner who is not a current user or service account: the owner ID is shown", n)
+		if n == 1 {
+			gap = "1 key has an owner who is not a current user or service account: the owner ID is shown"
+		}
+		gaps = append(gaps, gap)
+	}
 	if archived > 0 {
 		noun := "projects"
 		if archived == 1 {

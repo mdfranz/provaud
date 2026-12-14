@@ -101,6 +101,28 @@ func (c *Client) AdminKeys(ctx context.Context) ([]AdminKey, error) {
 	return all, err
 }
 
+// Users lists the organization's members.
+func (c *Client) Users(ctx context.Context) ([]User, error) {
+	all, err := list(ctx, c, "/v1/organization/users", url.Values{}, func(u User) string { return u.ID })
+	for i := range all {
+		u := &all[i]
+		u.ID, u.Name, u.Email, u.Role = provider.Clean(u.ID), provider.Clean(u.Name), provider.Clean(u.Email), provider.Clean(u.Role)
+	}
+	return all, err
+}
+
+// ServiceAccounts lists a project's service accounts. OpenAI refuses this for
+// an archived project.
+func (c *Client) ServiceAccounts(ctx context.Context, projectID string) ([]ServiceAccount, error) {
+	all, err := list(ctx, c, "/v1/organization/projects/"+url.PathEscape(projectID)+"/service_accounts", url.Values{},
+		func(a ServiceAccount) string { return a.ID })
+	for i := range all {
+		a := &all[i]
+		a.ID, a.Name, a.Role = provider.Clean(a.ID), provider.Clean(a.Name), provider.Clean(a.Role)
+	}
+	return all, err
+}
+
 // list reads every page. A listing that cannot be shown to be whole is an error.
 func list[T any](ctx context.Context, c *Client, path string, q url.Values, id func(T) string) ([]T, error) {
 	var all []T

@@ -55,3 +55,18 @@ type AdminKey struct {
 	ExpiresAt     *int64         `json:"expires_at"`
 	Owner         *AdminKeyOwner `json:"owner"`
 }
+
+// User is an organization member.
+type User struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Role  string `json:"role"`
+}
+
+// ServiceAccount is a project's non-human principal.
+type ServiceAccount struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}

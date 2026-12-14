@@ -123,6 +123,9 @@ func writeText(w io.Writer, r model.Report) error {
 			header = pick(header, columns)
 			container = "PROJECT"
 		}
+		if openAI {
+			header = slices.Insert(header, 2, "OWNER")
+		}
 		if showWorkspace {
 			header = slices.Insert(header, 2, container)
 		}
@@ -158,6 +161,9 @@ func writeText(w io.Writer, r model.Report) error {
 						workspace = "(unknown)"
 					}
 				}
+			}
+			if openAI {
+				row = slices.Insert(row, 2, sanitize.Text(ownerLabel(k.Key), nameWidth))
 			}
 			if showWorkspace {
 				row = slices.Insert(row, 2, sanitize.Text(workspace, nameWidth))
@@ -287,6 +293,16 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 		risk, sanitize.Text(k.Name, nameWidth), k.Status, fmt.Sprintf("%dd", int(now.Sub(k.CreatedAt).Hours()/24)),
 		lastUsed, expires, limit, fmt.Sprintf("$%.2f", usage), checks,
 	}
+}
+
+// ownerLabel names a key's owner as specifically as the report can.
+func ownerLabel(k model.Key) string {
+	for _, s := range []string{k.OwnerEmail, k.OwnerName, k.OwnerID} {
+		if s != "" {
+			return s
+		}
+	}
+	return "-"
 }
 
 func ago(d time.Duration) string {
