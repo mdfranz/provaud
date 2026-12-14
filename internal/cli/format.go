@@ -22,6 +22,43 @@ func writeJSON(w io.Writer, r model.Report) error {
 	return enc.Encode(r)
 }
 
+func writeMultiJSON(w io.Writer, r model.MultiReport) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(r)
+}
+
+func writeMultiText(w io.Writer, r model.MultiReport) error {
+	var b bytes.Buffer
+	succeeded, failed := 0, 0
+	for i, res := range r.Targets {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		header := fmt.Sprintf("=== %s (%s)", res.Target, res.Provider)
+		if res.Report != nil && res.Report.OrgID != "" {
+			header += ", org " + res.Report.OrgID
+		}
+		fmt.Fprintf(&b, "%s ===\n", header)
+		if res.Error != "" {
+			failed++
+			fmt.Fprintf(&b, "ERROR (coverage gap): %s\n", res.Error)
+			continue
+		}
+		succeeded++
+		if res.Report != nil {
+			if err := writeText(&b, *res.Report); err != nil {
+				return err
+			}
+		}
+	}
+	if len(r.Targets) > 1 || failed > 0 {
+		fmt.Fprintf(&b, "\nTargets: %d succeeded, %d failed\n", succeeded, failed)
+	}
+	_, err := w.Write(b.Bytes())
+	return err
+}
+
 // writeText prints a table of keys, worst first, a tally of findings and the
 // coverage gaps.
 func writeText(w io.Writer, r model.Report) error {
@@ -34,6 +71,10 @@ func writeText(w io.Writer, r model.Report) error {
 		}
 		workspaces[k.ContainerID] = true
 	}
+	targetLabel := ""
+	if r.Target != "" && r.Target != r.Provider {
+		targetLabel = " [" + r.Target + "]"
+	}
 	anthropic := r.Provider == "anthropic"
 	openAI := r.Provider == "openai"
 	if anthropic {
@@ -41,15 +82,15 @@ func writeText(w io.Writer, r model.Report) error {
 		if !r.Thresholds.NoStale {
 			stale = fmt.Sprintf("stale >%dd, ", r.Thresholds.StaleDays)
 		}
-		fmt.Fprintf(&b, "Anthropic key audit: %d keys, %d flagged (%sold >%dd, expiring <=%dd)\n",
-			len(r.Keys), flagged, stale, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
+		fmt.Fprintf(&b, "Anthropic key audit%s: %d keys, %d flagged (%sold >%dd, expiring <=%dd)\n",
+			targetLabel, len(r.Keys), flagged, stale, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
 	} else {
 		name := "OpenRouter"
 		if openAI {
 			name = "OpenAI"
 		}
-		fmt.Fprintf(&b, "%s key audit: %d keys, %d flagged (stale >%dd, old >%dd, expiring <=%dd)\n",
-			name, len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
+		fmt.Fprintf(&b, "%s key audit%s: %d keys, %d flagged (stale >%dd, old >%dd, expiring <=%dd)\n",
+			name, targetLabel, len(r.Keys), flagged, r.Thresholds.StaleDays, r.Thresholds.MaxAgeDays, r.Thresholds.ExpiryDays)
 	}
 	if r.Coverage.Partial {
 		fmt.Fprintf(&b, "PARTIAL COVERAGE: %s\n", r.Coverage.Reason)
