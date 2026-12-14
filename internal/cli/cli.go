@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/mdfranz/provaud/internal/app"
@@ -17,12 +18,13 @@ import (
 	"github.com/mdfranz/provaud/internal/store"
 )
 
-const usage = `usage: provaud audit <openrouter|anthropic> [flags]
+const usage = `usage: provaud audit <openrouter|anthropic|openai> [flags]
 
 Audits provider API keys. Read-only.
 
   openrouter   needs OPENROUTER_MANAGEMENT_KEY
   anthropic    needs ANTHROPIC_ADMIN_KEY (a Console Admin key)
+  openai       needs OPENAI_ADMIN_KEY (an Admin API key)
 
   --stale-days N     flag keys idle for more than N days (default 30)
   --max-age-days N   flag keys created more than N days ago (default 90)
@@ -44,7 +46,7 @@ func parse(args []string) (options, error) {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		return o, flag.ErrHelp
 	}
-	if len(args) < 2 || args[0] != "audit" || (args[1] != "openrouter" && args[1] != "anthropic") {
+	if len(args) < 2 || args[0] != "audit" || !slices.Contains([]string{"openrouter", "anthropic", "openai"}, args[1]) {
 		return o, errors.New("unknown command")
 	}
 	o.provider = args[1]
@@ -160,8 +162,11 @@ func runAudit(ctx context.Context, opts options, env Env) (err error) {
 		}
 	}()
 	audit, target := app.AuditOpenRouter, config.OpenRouter()
-	if opts.provider == "anthropic" {
+	switch opts.provider {
+	case "anthropic":
 		audit, target = app.AuditAnthropic, config.Anthropic()
+	case "openai":
+		audit, target = app.AuditOpenAI, config.OpenAI()
 	}
 	report, err := audit(ctx, target, opts.thresholds, o)
 	if err != nil {
