@@ -112,6 +112,8 @@ func writeText(w io.Writer, r model.Report) error {
 		if err := writeChanges(&b, *r.Changes); err != nil {
 			return err
 		}
+	} else {
+		b.WriteString("\nSnapshot changes: not checked (pass --state to save and compare snapshots)\n")
 	}
 
 	if r.Provider == "openrouter" && len(r.Principals) > 0 {

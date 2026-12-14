@@ -368,9 +368,9 @@ The two serve different purposes: the database is the durable record of what `pr
 
 ### 6.1 State Database (Eventual, SQLite)
 
-* **Purpose:** record every request `provaud` makes to a provider API, grouped by run. This is `provaud`'s own activity, separate from the `audit_event` records collected from providers (§2.5).
+* **Purpose:** when `--state` is passed, record every request `provaud` makes to a provider API, grouped by run. Without `--state`, no database is opened or created. This is `provaud`'s own activity, separate from the `audit_event` records collected from providers (§2.5).
 * **Driver:** `github.com/mattn/go-sqlite3` via `database/sql`, imported only inside `internal/store` behind a store interface.
-* **Location:** `$XDG_STATE_HOME/provaud/` (default `~/.local/state/provaud/`), overridable with `--state-dir` or else `PROVAUD_DB`; file mode `0600`.
+* **Location:** `$XDG_STATE_HOME/provaud/` (default `~/.local/state/provaud/`), overridable with `--state-dir` (requires `--state`) or else `PROVAUD_DB` (ignored unless `--state` is set); file mode `0600`.
 * **Initial tables:**
 
 | Table | Columns |
@@ -388,7 +388,7 @@ The two serve different purposes: the database is the durable record of what `pr
 
 Follow the pattern in `gdocs-go-mcp` (`internal/gdocs/logging`):
 
-* `log/slog` JSON records appended to a local file under a `0700` directory, created with mode `0600`.
+* `log/slog` JSON records appended to a local file under a `0700` directory, created with mode `0600`. The log is not state and is written whether or not `--state` is passed.
 * `PROVAUD_LOG_PATH` (default `$XDG_STATE_HOME/provaud/provaud.log`, or `~/.local/state/provaud/provaud.log`, matching §6.1) and `PROVAUD_LOG_LEVEL` (`debug`, `info` default, `warn`, `error`).
 * Nothing is logged to stdout, which stays free for command output and a future MCP stdio transport.
 * Static messages with variable detail in attributes. Every record carries `run_id`, plus `target` where one applies, so log lines match database rows.
@@ -439,10 +439,10 @@ One command, `provaud audit openrouter`, lists every API key in every workspace,
 * Key scope: a workspace-scoped management key gets `403` on `/api/v1/workspaces` and `/api/v1/credits` but can call `/api/v1/keys` (`live`). In that case collect the key's own workspace and report partial coverage in the output and the snapshot. Never compare a partial-scope snapshot with an organization-wide one. Full coverage needs an organization-scoped key.
 * Checks: no expiry; expiring soon; no spend limit; BYOK usage not counted against the limit; stale; older than the rotation age; expired or disabled (cleanup); duplicate key names.
 * Thresholds are command-line flags: `--stale-days` (default 30), `--max-age-days` (default 90) and `--expiry-days` (default 14).
-* Snapshots: save each successful run and report new, vanished, and changed keys. A partial collection is never saved or diffed. `--state-dir` overrides the default under `$XDG_STATE_HOME/provaud/`.
+* Snapshots: opt-in with `--state`. When `--state` is passed, save each successful `audit` run and report new, vanished, and changed keys; a partial collection is never saved or diffed, and `--state-dir` overrides the default under `$XDG_STATE_HOME/provaud/`. Without `--state`, no snapshot or database is saved or read (`--state-dir` without `--state` is a usage error).
 * Output: terminal table, or `--json`. Both state the blind spots (management keys are not listed; there is no audit log).
 * Standard library only, redacted secrets, local JSONL log (§6.2), tests against a fake server.
 
-**Added since:** `provaud list <target|provider> <object>` and `provaud get <target|provider> <object> <id|name>` show keys, workspaces (projects) and users. They run the same collection as `audit` but never save or compare snapshots.
+**Added since:** `provaud list <target|provider> <object>` and `provaud get <target|provider> <object> <id|name>` show keys, workspaces (projects) and users. They run the same collection as `audit`, record requests in `provaud.db` when `--state` is passed, and never save or compare snapshots. State collection (`provaud.db` and snapshots) is opt-in via `--state`.
 
 **Deferred:** source analytics (`country`, `app`, `origin`), budgets, members, organization settings, credits, config file, multiple targets, SQLite, MCP, TUI, remediation writes, and the other providers.

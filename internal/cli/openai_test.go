@@ -138,7 +138,7 @@ func TestOpenAIAudit(t *testing.T) {
 		}
 	}
 	if report.OrgID != "org-EXAMPLE" || !slices.Equal(report.Coverage.WorkspaceIDs, []string{"proj_EXAMPLE_A", "proj_EXAMPLE_B"}) ||
-		report.Changes.Status != model.SnapshotNoBaseline || report.Posture == nil {
+		report.Changes != nil || report.Posture == nil {
 		t.Errorf("report: %+v", report)
 	}
 	if strings.Contains(r.out, testopenai.Key) {
@@ -223,7 +223,7 @@ func TestOpenAIUnnamedKeys(t *testing.T) {
 func TestOpenAITextDiffAndOrganization(t *testing.T) {
 	stateHome := t.TempDir()
 	s := exampleOpenAI(t)
-	r := runOpenAI(t, s, stateHome, testopenai.Key)
+	r := runOpenAI(t, s, stateHome, testopenai.Key, "--state")
 	if r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.errOut)
 	}
@@ -235,13 +235,13 @@ func TestOpenAITextDiffAndOrganization(t *testing.T) {
 
 	a := s.ProjectKeys["proj_EXAMPLE_A"]
 	s.ProjectKeys["proj_EXAMPLE_A"] = slices.DeleteFunc(slices.Clone(a), func(k map[string]any) bool { return k["id"] == "key_EXAMPLE_GONE" })
-	diff := readReport(t, runOpenAI(t, s, stateHome, testopenai.Key, "--json")).Changes
-	if diff.Status != model.SnapshotCompared || len(diff.Vanished) != 1 || len(diff.New) != 0 || len(diff.Changed) != 0 {
+	diff := readReport(t, runOpenAI(t, s, stateHome, testopenai.Key, "--state", "--json")).Changes
+	if diff == nil || diff.Status != model.SnapshotCompared || len(diff.Vanished) != 1 || len(diff.New) != 0 || len(diff.Changed) != 0 {
 		t.Errorf("diff: %+v", diff)
 	}
 
 	s.OrgID = "org-OTHER"
-	if r := runOpenAI(t, s, stateHome, testopenai.Key); r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "different organization") {
+	if r := runOpenAI(t, s, stateHome, testopenai.Key, "--state"); r.code != 1 || r.out != "" || !strings.Contains(r.errOut, "different organization") {
 		t.Errorf("other organization: %d %q", r.code, r.errOut)
 	}
 }
