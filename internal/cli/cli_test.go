@@ -225,7 +225,7 @@ func TestUsage(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--help"}, {"audit", "openrouter", "-h"}} {
 		var out bytes.Buffer
-		if code := Run(context.Background(), args, Env{Stdout: &out}); code != 0 || !strings.Contains(out.String(), "--stale-days") {
+		if code := Run(context.Background(), args, Env{Stdout: &out}); code != 0 || !strings.Contains(out.String(), "--stale-days") || !strings.Contains(out.String(), "--usage-lookback-days") {
 			t.Errorf("%v: code %d, %q", args, code, out.String())
 		}
 	}

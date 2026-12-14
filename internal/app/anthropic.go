@@ -88,7 +88,7 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 	}
 	at := now().UTC()
 	normalized := normalizeAnthropic(t, org.ID, keys, orgData.ctx.workspaceNames, at)
-	window, usageGaps, reason, err := applyUsage(ctx, c, normalized, th.StaleDays, at)
+	window, usageGaps, reason, err := applyUsage(ctx, c, normalized, th.StaleDays, o.UsageLookbackDays, at)
 	if err != nil {
 		return model.Report{}, err
 	}

@@ -35,6 +35,7 @@ Run `provaud audit` without a provider name to audit all configured targets (or 
 | `--stale-days N` | 30 | Flag keys idle for more than N days |
 | `--max-age-days N` | 90 | Flag keys created more than N days ago |
 | `--expiry-days N` | 14 | Flag keys expiring within N days |
+| `--usage-lookback-days N\|max` | `max(90, stale-days + 3)` | Days of Anthropic usage history to read, or `max` (up to 364 days, from 2026-01-01), without changing `--stale-days`. Must be at least `stale-days + 3` or `max`. Each extra 31 days adds requests to both `/analytics/usage` and `/analytics/cost`. |
 | `--state-dir DIR` | `$XDG_STATE_HOME/provaud`, else `~/.local/state/provaud` | Where snapshots and the request database are saved |
 | `--json` | off | Print the full report as JSON |
 
@@ -56,7 +57,7 @@ The Anthropic and OpenAI reports also have posture findings about the audit key,
 
 ## What it cannot see
 
-- Anthropic does not report when a key was last used. `provaud` infers it from daily usage analytics (at least 90 days of history), which lag 4 to 24 hours. A key is called stale only when that data covers the whole idle period, judged as of the time the data reaches (`covered_through`). Cost per key is omitted when the cost data is incomplete.
+- Anthropic does not report when a key was last used. `provaud` infers it from daily usage analytics (`max(90, stale-days + 3)` days of history by default, extendable up to 364 days back to 2026-01-01 with `--usage-lookback-days N` or `--usage-lookback-days max`; each extra 31 days adds requests to both `/analytics/usage` and `/analytics/cost`), which lag 4 to 24 hours. A key is called stale only when that data covers the whole idle period, judged as of the time the data reaches (`covered_through`). Cost per key is omitted when the cost data is incomplete.
 - Anthropic Admin API keys are not listed, and there are no per-key spend limits.
 - A workspace-scoped OpenRouter key covers only its own workspace; the report says `PARTIAL COVERAGE`. Use an organization-scoped key to cover every workspace.
 - Personal and organization accounts need separate runs. Give each its own `--state-dir`.
