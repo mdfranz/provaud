@@ -10,6 +10,7 @@
 | [anthropic_org.go](anthropic_org.go) | Organization collections and checks. A refused optional read adds a gap and limits dependent checks. |
 | [anthropic_usage.go](anthropic_usage.go) | `applyUsage` infers last use from attributed usage buckets and attaches cost only for a complete cost window. The default is at least 90 days where available, with a floor of the stale threshold plus three days and a cap of 364 days. |
 | [openai.go](openai.go) | `AuditOpenAI`, key normalization and checks. Deduplicates Admin list entries against project keys and keeps unmatched non-Admin entries as unknown. |
+| [openai_safety.go](openai_safety.go) | `LookupSafetyCases` asks each target for one safety case with its `safety` credential. A 404 is not-found, a 403 adds a Safety: Read hint, and other providers are errors. |
 | [openai_owners.go](openai_owners.go) | Builds principals from organization members, active-project service accounts, and inline owners on retained keys. |
 | [snapshots.go](snapshots.go) | `captureSnapshot` projects keys onto persisted fields. `compareSnapshots` compares by stable key ID and skips incompatible coverage. An organization change aborts before a new snapshot is saved. |
 

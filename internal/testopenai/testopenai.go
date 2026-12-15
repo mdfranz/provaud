@@ -10,8 +10,15 @@ import (
 	"testing"
 )
 
-// Key is the credential the fake accepts.
+// Key is the Admin credential the fake accepts.
 const Key = "sk-admin-EXAMPLE"
+
+// SafetyKey is the restricted Safety: Read credential the fake accepts for
+// safety case lookups.
+const SafetyKey = "sk-svcacct-SAFETY-EXAMPLE"
+
+// NoScopeKey is a valid restricted key without Safety: Read.
+const NoScopeKey = "sk-svcacct-NOSCOPE-EXAMPLE"
 
 // Server is the fake. Set its fields before making requests.
 type Server struct {
@@ -23,7 +30,9 @@ type Server struct {
 	Users       []map[string]any
 	// ServiceAccounts maps a project ID to its service accounts.
 	ServiceAccounts map[string][]map[string]any
-	PageSize        int
+	// Cases maps a safety case ID to the case this org owns.
+	Cases    map[string]map[string]any
+	PageSize int
 	// Broken omits has_more ("has_more") or repeats one cursor ("cursor").
 	Broken string
 	// Fail maps a path to the statuses answered, in order, before succeeding.
@@ -38,7 +47,7 @@ type Server struct {
 // New starts a server that is closed when the test ends.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{OrgID: "org-EXAMPLE", PageSize: 100, ProjectKeys: map[string][]map[string]any{}, ServiceAccounts: map[string][]map[string]any{}, Fail: map[string][]int{}}
+	s := &Server{OrgID: "org-EXAMPLE", PageSize: 100, ProjectKeys: map[string][]map[string]any{}, ServiceAccounts: map[string][]map[string]any{}, Cases: map[string]map[string]any{}, Fail: map[string][]int{}}
 	hs := httptest.NewServer(s)
 	t.Cleanup(hs.Close)
 	s.URL = hs.URL
@@ -58,6 +67,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.requests = append(s.requests, r.Method+" "+r.URL.RequestURI())
 
+	if caseID, ok := strings.CutPrefix(r.URL.Path, "/v1/safety/cases/"); ok && r.Method == http.MethodGet {
+		s.safetyCase(w, r, caseID)
+		return
+	}
 	if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer "+Key {
 		fail(w, http.StatusUnauthorized)
 		return
@@ -95,6 +108,33 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(w, http.StatusNotFound)
 	}
+}
+
+// safetyCase answers as the real API does: an Admin key lacks the scope, and
+// a case another org owns is indistinguishable from none.
+func (s *Server) safetyCase(w http.ResponseWriter, r *http.Request, id string) {
+	switch r.Header.Get("Authorization") {
+	case "Bearer " + SafetyKey:
+	case "Bearer " + Key, "Bearer " + NoScopeKey:
+		w.WriteHeader(http.StatusForbidden)
+		// This endpoint sends the error as a bare string.
+		reply(w, map[string]any{"error": "You have insufficient permissions for this operation. Missing scopes: api.safety.read."})
+		return
+	default:
+		fail(w, http.StatusUnauthorized)
+		return
+	}
+	if queue := s.Fail[r.URL.Path]; len(queue) > 0 {
+		s.Fail[r.URL.Path] = queue[1:]
+		fail(w, queue[0])
+		return
+	}
+	c, ok := s.Cases[id]
+	if !ok {
+		fail(w, http.StatusNotFound)
+		return
+	}
+	reply(w, c)
 }
 
 func (s *Server) archived(projectID string) bool {

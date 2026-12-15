@@ -16,6 +16,7 @@ import (
 	"github.com/mdfranz/provaud/internal/config"
 	"github.com/mdfranz/provaud/internal/logging"
 	"github.com/mdfranz/provaud/internal/model"
+	"github.com/mdfranz/provaud/internal/provider/openai"
 	"github.com/mdfranz/provaud/internal/store"
 )
 
@@ -26,11 +27,13 @@ const usage = `usage: provaud audit [target|provider] [flags]
 audit checks provider API keys and, with --state, reports changes since the last audit. list
 shows every object of one kind and get shows one. Read-only.
 
-objects: keys, workspaces (or projects), users
+objects: keys, workspaces (or projects), users, and for get openai only, case
+(a safety enforcement case ID, C-...; cases cannot be listed)
 
   openrouter   needs OPENROUTER_MANAGEMENT_KEY
   anthropic    needs ANTHROPIC_ADMIN_KEY (a Console Admin key)
-  openai       needs OPENAI_ADMIN_KEY (an Admin API key)
+  openai       needs OPENAI_ADMIN_KEY (an Admin API key); get openai case needs
+               OPENAI_SAFETY_KEY (a restricted key with Safety: Read) instead
 
   --config FILE              path to JSON config file (default: $XDG_CONFIG_HOME/provaud/config.json)
   --stale-days N             flag keys idle for more than N days (default 30)
@@ -188,6 +191,14 @@ func (o *options) setPositional(args []string) error {
 	if o.command != cmdAudit && (o.selector == "" || (o.command == cmdGet && o.query == "")) {
 		return errors.New("arguments must not be empty")
 	}
+	if o.object == objectCases {
+		if o.command == cmdList {
+			return errors.New("safety cases cannot be listed: use get <target|provider> case <id>")
+		}
+		if !openai.ValidCaseID(o.query) {
+			return fmt.Errorf("invalid safety case ID %q", o.query)
+		}
+	}
 	return nil
 }
 
@@ -309,6 +320,9 @@ func execute(ctx context.Context, opts options, targets []config.Target, multi b
 		}()
 	} else {
 		o.Store = nil
+	}
+	if opts.object == objectCases {
+		return writeCases(env.Stdout, opts, app.LookupSafetyCases(ctx, targets, opts.query, o))
 	}
 	if !multi {
 		report, err := app.AuditTarget(ctx, targets[0], opts.thresholds, o)

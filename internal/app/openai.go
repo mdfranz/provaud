@@ -34,6 +34,7 @@ var openAIGaps = []string{
 	"staleness is unknown for keys without a last-use timestamp",
 	"audit logs are not read: who created, changed or deleted a key, and whether audit logging is on, is unknown",
 	"spend limits, member roles and service accounts are not checked: review them in the OpenAI dashboard",
+	"safety enforcement cases cannot be listed: look one up by ID with get openai case and a Safety: Read key",
 }
 
 // AuditOpenAI lists every project's keys and the Admin keys and checks them.

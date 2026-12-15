@@ -286,3 +286,30 @@ type MultiReport struct {
 	GeneratedAt time.Time      `json:"generated_at"`
 	Targets     []TargetResult `json:"targets"`
 }
+
+// SafetyCase is a provider safety enforcement case. It names the flagged
+// safety identifier, not the organization.
+type SafetyCase struct {
+	ID               string    `json:"id"`
+	CreatedAt        time.Time `json:"created_at"`
+	SafetyIdentifier string    `json:"safety_identifier"`
+	Notice           string    `json:"notice,omitempty"`
+	Reason           string    `json:"reason,omitempty"`
+}
+
+// Safety case lookup results.
+const (
+	CaseOwned    = "owned"
+	CaseNotFound = "not-found"
+	CaseError    = "error"
+)
+
+// CaseLookup is one target's answer to a safety case lookup. Owned means the
+// target's organization owns the case; not-found alone is inconclusive.
+type CaseLookup struct {
+	Target   string      `json:"target"`
+	Provider string      `json:"provider"`
+	Result   string      `json:"result"`
+	Case     *SafetyCase `json:"case,omitempty"`
+	Error    string      `json:"error,omitempty"`
+}

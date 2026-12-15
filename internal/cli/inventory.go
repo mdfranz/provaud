@@ -22,6 +22,8 @@ const (
 	objectKeys       object = "keys"
 	objectWorkspaces object = "workspaces"
 	objectUsers      object = "users"
+	// objectCases are OpenAI safety enforcement cases: get only, by ID.
+	objectCases object = "cases"
 )
 
 func parseObject(s string) (object, bool) {
@@ -32,6 +34,8 @@ func parseObject(s string) (object, bool) {
 		return objectWorkspaces, true
 	case "user", "users", "principal", "principals":
 		return objectUsers, true
+	case "case", "cases", "safety-case", "safety-cases":
+		return objectCases, true
 	}
 	return "", false
 }

@@ -312,6 +312,7 @@ With no config file, `provaud` creates one implicit target, named after the prov
 | :--- | :--- | :--- |
 | Anthropic | `admin` | `ANTHROPIC_ADMIN_KEY` |
 | OpenAI | `admin` | `OPENAI_ADMIN_KEY` |
+| OpenAI | `safety` (restricted key, Safety: Read; used only by `get … case`) | `OPENAI_SAFETY_KEY` |
 | OpenRouter | `management` | `OPENROUTER_MANAGEMENT_KEY` |
 | Doubleword | `platform` | `DOUBLEWORD_PLATFORM_KEY` |
 

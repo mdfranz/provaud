@@ -21,6 +21,9 @@ const (
 	OpenRouterKeyVar = "OPENROUTER_MANAGEMENT_KEY"
 	AnthropicKeyVar  = "ANTHROPIC_ADMIN_KEY"
 	OpenAIKeyVar     = "OPENAI_ADMIN_KEY"
+	// OpenAISafetyKeyVar holds a restricted key with Safety: Read, used only
+	// to look up safety cases.
+	OpenAISafetyKeyVar = "OPENAI_SAFETY_KEY"
 )
 
 // ErrUnknownTarget indicates a requested target or provider selector did not match.
@@ -84,12 +87,16 @@ func Anthropic() Target {
 	}
 }
 
-// OpenAI returns the implicit OpenAI target.
+// OpenAI returns the implicit OpenAI target. The safety role is resolved only
+// when a safety case is looked up.
 func OpenAI() Target {
 	return Target{
-		Name:        "openai",
-		Provider:    "openai",
-		Credentials: map[string]string{"admin": "env://" + OpenAIKeyVar},
+		Name:     "openai",
+		Provider: "openai",
+		Credentials: map[string]string{
+			"admin":  "env://" + OpenAIKeyVar,
+			"safety": "env://" + OpenAISafetyKeyVar,
+		},
 	}
 }
 

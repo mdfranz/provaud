@@ -75,3 +75,19 @@ type ServiceAccount struct {
 	Name string `json:"name"`
 	Role string `json:"role"`
 }
+
+// SafetyNotice is the enforcement action a safety case records.
+type SafetyNotice struct {
+	Type string `json:"type"` // "warning" or "deactivation"
+}
+
+// SafetyCase is a safety enforcement case. It names the flagged safety
+// identifier, not the organization: owning the case is what places it.
+type SafetyCase struct {
+	ID               string        `json:"id"`
+	Object           string        `json:"object"`
+	CreatedAt        int64         `json:"created_at"` // Unix seconds
+	EntityIdentifier string        `json:"entity_identifier"`
+	Notice           *SafetyNotice `json:"notice"`
+	Reason           *string       `json:"reason"`
+}
