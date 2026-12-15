@@ -183,17 +183,52 @@ func (c *Client) once(ctx context.Context, path string, q url.Values, out any) (
 	return 0, false, nil
 }
 
-// errorMessage takes only the documented error.message, never the raw body.
+// errorMessage takes only the error message, never the raw body. Most
+// endpoints send {"error":{"message":...}}; some (OpenAI's safety cases) send
+// {"error":"..."}.
 func (c *Client) errorMessage(body []byte, status int) string {
 	var e struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
+		Error json.RawMessage `json:"error"`
 	}
-	if json.Unmarshal(body, &e) != nil || e.Error.Message == "" {
+	var msg string
+	if json.Unmarshal(body, &e) == nil && len(e.Error) > 0 {
+		var obj struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(e.Error, &obj) == nil {
+			msg = obj.Message
+		} else {
+			_ = json.Unmarshal(e.Error, &msg) // not a string either: msg stays empty
+		}
+	}
+	if msg == "" {
 		return http.StatusText(status)
 	}
-	return Clean(strings.ReplaceAll(e.Error.Message, c.secret.Reveal(), "[redacted]"))
+	return Clean(redactKey(msg, c.secret.Reveal()))
+}
+
+// redactKey removes the key from a provider message, including the masked
+// copies some providers echo (OpenAI's 401 shows the first and last
+// characters around asterisks). A word is dropped if it holds a run of
+// asterisks or begins or ends like the key.
+func redactKey(msg, key string) string {
+	if key != "" {
+		msg = strings.ReplaceAll(msg, key, "[redacted]")
+	}
+	const edge = 4
+	words := strings.Fields(msg)
+	for i, w := range words {
+		bare := strings.TrimRight(w, ".,;:)\"'")
+		leaky := strings.Contains(bare, "***")
+		if len(key) >= 3*edge && len(bare) >= edge {
+			leaky = leaky || strings.HasPrefix(bare, key[:edge]) ||
+				strings.HasSuffix(bare, key[len(key)-edge:])
+		}
+		if leaky {
+			words[i] = "[redacted]" + w[len(bare):]
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

@@ -46,7 +46,9 @@ See the [command tree guide](cmd/IMPL.md) and [internal package guide](internal/
 3. Each collector makes provider-specific reads, normalizes the results into a report, adds coverage gaps, and runs its checks. On an audit with `--state` it also compares the normalized key configuration with that target's latest snapshot and saves the current one.
 4. The CLI renders the result. A multi-target run still prints successful target results when another target fails, and exits unsuccessfully in that case.
 
-`list` and `get` reuse the same live collection path. They project the report onto keys, containers, or principals and omit audit findings from the output. `get` matches an exact ID first, then an exact name (or email for principals). Both record request metadata when `--state` is set and leave the audit snapshot baseline alone.
+`get … case <id>` takes a separate path: it skips collection and asks each selected OpenAI target, with its `safety` credential, for one safety case. Each target answers owned, not found (inconclusive), or error, and the command fails unless some target owns the case.
+
+`list` and `get` for other objects reuse the same live collection path. They project the report onto keys, containers, or principals and omit audit findings from the output. `get` matches an exact ID first, then an exact name (or email for principals). Both record request metadata when `--state` is set and leave the audit snapshot baseline alone.
 
 ## Provider differences
 
@@ -60,7 +62,7 @@ See the [command tree guide](cmd/IMPL.md) and [internal package guide](internal/
 
 - **Read-only API access.** The shared HTTP transport accepts only GET and disables redirects. Each collector reports known gaps explicitly. A malformed or interrupted inventory can fail its target rather than look like an empty account.
 - **Target isolation.** A target owns its credential, organization check, coverage, and snapshot namespace. Targets in one run share a run ID for log and request correlation.
-- **Untrusted text.** Provider clients clean display fields and structured API error messages, and terminal formatters sanitize cells. The shared HTTP client redacts the audit credential from structured API error messages. Credential wrappers redact themselves when formatted, logged or encoded.
+- **Untrusted text.** Provider clients clean display fields and structured API error messages, and terminal formatters sanitize cells. The shared HTTP client redacts the audit credential from structured API error messages, including masked echoes of it such as OpenAI's 401 text. Credential wrappers redact themselves when formatted, logged or encoded.
 - **Local writes.** The JSON log captures run and request metadata. SQLite recording is opt-in with `--state` for all three commands. The log transport and recorder capture no request headers or request or response bodies. Audit snapshots keep a projection of key configuration and coverage, with no credential values, masked hints, usage totals, or people records. Normal report output can contain names, IDs, masked hints, and emails. Treat it and local state as private.
 
 ## Testing

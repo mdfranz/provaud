@@ -98,3 +98,34 @@ func TestAttemptContextAcrossRetries(t *testing.T) {
 		t.Errorf("attempts = %v, want [1 2 3]", attempts)
 	}
 }
+
+func TestErrorRedactsMaskedKey(t *testing.T) {
+	const key = "sk-EXAMPLE-0123456789-abcdefghij-wxyz"
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"Incorrect API key provided: sk-EXAMP*************wxyz. You can find your API key elsewhere."}}`))
+	}))
+	defer s.Close()
+	c := NewClient("example", s.URL, secrets.New(key), func(http.Header, secrets.Secret) {}, Options{})
+	var out any
+	err := c.Get(context.Background(), "/keys", nil, &out)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, leak := range []string{"sk-EXAMP", "wxyz", "***"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("error %q leaks %q", err, leak)
+		}
+	}
+	if !strings.Contains(err.Error(), "Incorrect API key provided: [redacted]. You can find") {
+		t.Errorf("error = %q", err)
+	}
+}
+
+func TestRedactKeyKeepsOrdinaryWords(t *testing.T) {
+	const key = "sk-EXAMPLE-0123456789-abcdefghij-wxyz"
+	msg := "Missing scopes: api.safety.read. Check your role."
+	if got := redactKey(msg, key); got != msg {
+		t.Errorf("redactKey = %q", got)
+	}
+}

@@ -93,6 +93,23 @@ export OPENAI_ADMIN_KEY=...
 go run ./cmd/provaud audit openai
 ```
 
+#### Safety cases
+
+When OpenAI flags activity it emails a case ID (`C-...`) and a safety identifier, but not which organization it concerns. `get <target|provider> case <C-...>` looks the case up in each selected OpenAI target and reports which one owns it. The Admin key cannot do this (OpenAI answers `403 Missing scopes: api.safety.read`), so the lookup uses a separate key:
+
+| Option | Choices |
+| :--- | :--- |
+| Where | A project's **API keys** page in the organization to check: **Create new secret key** |
+| Owner | A service account |
+| Permissions | **Restricted**, with **Safety** set to **Read** and everything else **None** |
+
+```bash
+export OPENAI_SAFETY_KEY=...
+go run ./cmd/provaud get openai case C-...
+```
+
+A target owns the case when the lookup succeeds. "Not found" means another organization owns it or it does not exist; OpenAI does not say which. The case gives its creation time, the safety identifier, the notice (`warning` or `deactivation`) and the reason, but no messages. Cases cannot be listed. With several organizations, give each config target its own `safety` credential.
+
 ### All providers
 
 Run `provaud audit` without a provider name to audit all configured targets (or all providers whose default environment variables are set when no config file is present).
@@ -111,6 +128,7 @@ provaud get <target|provider> <object> <id|name>
 | `keys` | `key` | keys | keys | project and Admin keys |
 | `workspaces` | `projects`, `containers` | workspaces | workspaces | projects |
 | `users` | `principals` | workspace members | organization users | users and key owners |
+| `case` | `cases`, `safety-case` | - | - | a safety case, `get` only, by ID ([Safety cases](#safety-cases)) |
 
 Singular and plural names work. `get` matches an ID first, then a name (or a user's email); a name shared by several IDs is an error that lists them. Both take `--config`, `--state`, `--state-dir`, `--usage-lookback-days` and `--json`. Without `--state`, they save nothing; with `--state`, they record runs and requests in `provaud.db` but still never save or compare snapshots.
 
@@ -152,6 +170,7 @@ The Anthropic and OpenAI reports also have posture findings about the audit key,
 - A workspace-scoped OpenRouter key covers only its own workspace; the report says `PARTIAL COVERAGE`. Use an organization-scoped key to cover every workspace.
 - Personal and organization accounts need separate runs. Give each its own `--state-dir`.
 - OpenRouter does not list management keys and has no audit log.
+- OpenAI safety cases cannot be listed, only looked up by ID with a Safety: Read key.
 - OpenAI audit logs and spend limits are not read yet. Members and service accounts are read only to name key owners (the `principals` list in `--json`), not checked. Keys whose owner or redacted value OpenAI no longer retains are not listed.
 - Keys created and deleted between two runs are missed.
 

@@ -8,6 +8,8 @@
 | 1 | Config, state, collection, or output failure, including a failed target in a multi-target run, or a missing or ambiguous `get` match. |
 | 2 | Invalid command, flags, or arguments, including an unknown selector in implicit mode. |
 
+[cases.go](cases.go) prints safety case lookups as a target/result table followed by the owned case's fields, or JSON. `list … cases` and a malformed case ID are usage errors.
+
 [format.go](format.go) renders audit reports, key tables, coverage and snapshot diffs. [inventory.go](inventory.go) projects the same report into inventory rows. `match` gives ID matches precedence across all selected targets and groups rows with the same ID. For users it also checks the email field. Multiple distinct IDs matched by name are ambiguous. A failed target prevents a definitive no-match result. JSON inventory output is an array of target results even for one target.
 
 Tests exercise parsing and output via `Run`, including provider fixtures, mixed target outcomes, snapshot baselines, and SQLite recording. See [README](../../README.md) for command usage and [Architecture](../../ARCHITECTURE.md) for the command flow.
