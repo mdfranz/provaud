@@ -31,9 +31,10 @@ const (
 
 // Sources of LastUsedAt.
 const (
-	LastUsedDirect      = "direct"
-	LastUsedInferred    = "inferred" // the end of the latest day with usage
-	LastUsedUnavailable = "unavailable"
+	LastUsedDirect         = "direct"
+	LastUsedInferred       = "inferred" // the end of the latest day with usage
+	LastUsedUnavailable    = "unavailable"
+	LastUsedCarriedForward = "carried_forward" // retained from an earlier snapshot after the provider stopped returning it
 )
 
 // Key is a normalized API key. It never holds the secret.
@@ -122,18 +123,33 @@ func (t Thresholds) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(t))
 }
 
-// SnapshotKey is the normalized key configuration used for historical diffs.
+// SnapshotKey is a key's normalized record saved in snapshot history (without
+// per-key usage or cost).
 type SnapshotKey struct {
-	ID            string     `json:"key_id"`
-	Name          string     `json:"name"`
-	ContainerID   string     `json:"container_id"`
-	Disabled      bool       `json:"disabled"`
-	ExpiresAt     *time.Time `json:"expires_at"`
-	SpendLimitUSD *float64   `json:"spend_limit_usd"`
-	LimitReset    string     `json:"limit_reset"`
-	LimitHasBYOK  bool       `json:"limit_includes_byok"`
-	Status        string     `json:"status,omitempty"`
-	OwnerID       string     `json:"owner_id,omitempty"`
+	Target         string     `json:"target,omitempty"`
+	Provider       string     `json:"provider,omitempty"`
+	OrgID          string     `json:"org_id,omitempty"`
+	ID             string     `json:"key_id"`
+	Name           string     `json:"name"`
+	Hint           string     `json:"key_hint,omitempty"`
+	Class          string     `json:"key_class,omitempty"`
+	ContainerID    string     `json:"container_id"`
+	ContainerName  string     `json:"container_name,omitempty"`
+	CreatedBy      string     `json:"created_by,omitempty"`
+	CreatedByType  string     `json:"created_by_type,omitempty"`
+	OwnerID        string     `json:"owner_id,omitempty"`
+	OwnerType      string     `json:"owner_type,omitempty"`
+	Status         string     `json:"status,omitempty"`
+	Disabled       bool       `json:"disabled"`
+	CreatedAt      time.Time  `json:"created_at,omitzero"`
+	LastUsedAt     *time.Time `json:"last_used_at"`
+	LastUsedSource string     `json:"last_used_source,omitempty"`
+	ExpiresAt      *time.Time `json:"expires_at"`
+	SpendLimitUSD  *float64   `json:"spend_limit_usd"`
+	LimitReset     string     `json:"limit_reset"`
+	LimitHasBYOK   bool       `json:"limit_includes_byok"`
+	Tags           []string   `json:"tags,omitempty"`
+	Findings       []Finding  `json:"findings,omitempty"`
 }
 
 // KeyChange records an update to an existing key.
