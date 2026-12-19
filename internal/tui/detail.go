@@ -320,12 +320,14 @@ func (m *Model) coverageSection(l *lines, r *model.Report) {
 	p := r.Posture
 	l.field("Credential", p.CredentialType)
 	l.field("Read-only", yesNo(p.CredentialReadOnly))
-	switch {
-	case p.AuditLogEnabled == nil:
-		l.field("Audit log", "could not be determined")
-	default:
-		l.field("Audit log", map[bool]string{true: "enabled", false: "disabled"}[*p.AuditLogEnabled])
+	auditLog := "could not be determined"
+	if p.AuditLogEnabled != nil {
+		auditLog = "disabled"
+		if *p.AuditLogEnabled {
+			auditLog = "enabled"
+		}
 	}
+	l.field("Audit log", auditLog)
 	for _, f := range p.Findings {
 		l.finding(f)
 	}
