@@ -53,6 +53,7 @@ type Key struct {
 	OwnerID        string     `json:"owner_id"`
 	OwnerType      string     `json:"owner_type"`
 	Status         string     `json:"status"`
+	Disabled       bool       `json:"disabled"`
 	CreatedAt      time.Time  `json:"created_at"`
 	LastUsedAt     *time.Time `json:"last_used_at"`
 	LastUsedSource string     `json:"last_used_source"`
@@ -139,6 +140,7 @@ type SnapshotKey struct {
 	OwnerID        string     `json:"owner_id,omitempty"`
 	OwnerType      string     `json:"owner_type,omitempty"`
 	Status         string     `json:"status,omitempty"`
+	Disabled       bool       `json:"disabled"`
 	CreatedAt      time.Time  `json:"created_at,omitzero"`
 	LastUsedAt     *time.Time `json:"last_used_at"`
 	LastUsedSource string     `json:"last_used_source,omitempty"`

@@ -74,11 +74,12 @@ func TestSnapshotDiff(t *testing.T) {
 		t.Fatalf("comparison: %+v", diff)
 	}
 	change := diff.Changed[0]
-	if want := []string{"spend_limit_usd", "limit_reset", "limit_includes_byok", "expires_at", "name", "container_id"}; !slices.Equal(change.Fields, want) {
+	if want := []string{"disabled", "spend_limit_usd", "limit_reset", "limit_includes_byok", "expires_at", "name", "container_id"}; !slices.Equal(change.Fields, want) {
 		t.Errorf("changed fields = %v, want %v", change.Fields, want)
 	}
 	if diff.New[0].Name != "example-added" || diff.Vanished[0].Name != "example-removed" ||
-		change.Before.ContainerID != "example-a" || change.After.ContainerID != "example-b" {
+		change.Before.ContainerID != "example-a" || change.After.ContainerID != "example-b" ||
+		change.Before.Disabled || !change.After.Disabled {
 		t.Errorf("incorrect before and after details: %+v", diff)
 	}
 	var text bytes.Buffer
@@ -256,8 +257,8 @@ func TestOpenAIDeletedKeyCarryForward(t *testing.T) {
 		t.Errorf("report key did not carry forward last_used_at: %+v", gotKey.Key)
 	}
 	if second.Changes == nil || second.Changes.Status != model.SnapshotCompared || len(second.Changes.Changed) != 1 ||
-		!slices.Equal(second.Changes.Changed[0].Fields, []string{"status"}) {
-		t.Errorf("second diff = %+v, want only [status]", second.Changes)
+		!slices.Equal(second.Changes.Changed[0].Fields, []string{"status", "disabled"}) {
+		t.Errorf("second diff = %+v, want only [status disabled]", second.Changes)
 	}
 	snap2, err := history.Latest()
 	if err != nil || snap2 == nil {

@@ -127,7 +127,7 @@ func TestSnapshotFullRecordAndOmittedUsage(t *testing.T) {
 		sk.ContainerID != wantKey.ContainerID || sk.ContainerName != wantKey.ContainerName ||
 		sk.CreatedBy != wantKey.CreatedBy || sk.CreatedByType != wantKey.CreatedByType ||
 		sk.OwnerID != wantKey.OwnerID || sk.OwnerType != wantKey.OwnerType ||
-		sk.Status != wantKey.Status ||
+		sk.Status != wantKey.Status || sk.Disabled != wantKey.Disabled ||
 		!sk.CreatedAt.Equal(wantKey.CreatedAt) || sk.LastUsedAt == nil || !sk.LastUsedAt.Equal(*wantKey.LastUsedAt) ||
 		sk.LastUsedSource != wantKey.LastUsedSource || sk.ExpiresAt == nil || !sk.ExpiresAt.Equal(*wantKey.ExpiresAt) ||
 		sk.SpendLimitUSD == nil || *sk.SpendLimitUSD != *wantKey.SpendLimitUSD ||

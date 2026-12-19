@@ -213,6 +213,7 @@ func normalizeProjectKey(t config.Target, orgID string, p openai.Project, k open
 	case n.ExpiresAt != nil && !n.ExpiresAt.After(now):
 		n.Status = model.StatusExpired
 	}
+	n.Disabled = n.Status != model.StatusActive
 	return n
 }
 
@@ -233,7 +234,7 @@ func normalizeAdminKey(t config.Target, orgID string, k openai.AdminKey, now tim
 		n.OwnerID, n.OwnerType = k.Owner.ID, k.Owner.Type
 	}
 	if n.ExpiresAt != nil && !n.ExpiresAt.After(now) {
-		n.Status = model.StatusExpired
+		n.Status, n.Disabled = model.StatusExpired, true
 	}
 	return n
 }

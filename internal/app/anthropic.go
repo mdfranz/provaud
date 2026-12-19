@@ -183,7 +183,7 @@ func normalizeAnthropic(t config.Target, orgID string, keys []anthropic.Key, wsN
 		n := model.Key{
 			Target: t.Name, Provider: t.Provider, OrgID: orgID, ID: k.ID, Name: k.Name, Hint: k.PartialKeyHint,
 			Class: "inference", ContainerID: k.Scope.WorkspaceID, ContainerName: wsNames[k.Scope.WorkspaceID],
-			Status:    k.Status,
+			Status: k.Status, Disabled: k.Status != model.StatusActive,
 			CreatedAt: k.CreatedAt, ExpiresAt: k.ExpiresAt, LastUsedSource: model.LastUsedUnavailable,
 		}
 		if k.CreatedBy != nil {
@@ -199,7 +199,7 @@ func normalizeAnthropic(t config.Target, orgID string, keys []anthropic.Key, wsN
 			}
 		}
 		if n.Status == model.StatusActive && k.ExpiresAt != nil && !k.ExpiresAt.After(now) {
-			n.Status = model.StatusExpired
+			n.Status, n.Disabled = model.StatusExpired, true
 		}
 		out = append(out, n)
 	}
