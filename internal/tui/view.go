@@ -47,24 +47,47 @@ func (m *Model) View() tea.View {
 		return m.paneView()
 	}
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("provaud") + helpStyle.Render("  read-only key viewer") + "\n")
-	b.WriteString(strings.Join(m.tabLines(), "\n") + "\n\n")
+	header := titleStyle.Render("provaud") + helpStyle.Render("  read-only key viewer") + "  " + helpStyle.Render(m.filterHeader())
+	b.WriteString(m.fit(header) + "\n")
+	b.WriteString(strings.Join(m.tabLines(), "\n") + "\n")
+	b.WriteString(m.searchLine() + "\n")
 	b.WriteString(m.body())
 	b.WriteString("\n")
 	if m.notice != "" {
 		b.WriteString(m.fit(noticeStyle.Render(clean(m.notice))) + "\n")
 	}
-	b.WriteString(m.fit(helpStyle.Render("tab/1-9 switch · up/down move · enter details · c coverage · r refresh · R refresh all · q quit · ~ last use inferred or carried forward")))
+	b.WriteString(m.fit(helpStyle.Render("tab/1-9 tab · enter detail · c cov · / search · f/F filter · s sort · r/R refresh · q quit")))
 	v := tea.NewView(b.String())
 	v.AltScreen = true
 	return v
+}
+
+func (m *Model) filterHeader() string {
+	parts := []string{"sort: " + m.sortMode.String()}
+	if m.statusFilter != "" {
+		parts = append(parts, "status: "+clean(m.statusFilter))
+	}
+	if m.findingsFilter != findingsAll {
+		parts = append(parts, "findings: "+m.findingsFilter.String())
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (m *Model) searchLine() string {
+	if m.searching {
+		return m.fit(m.searchInput.View())
+	}
+	if q := m.searchQuery(); q != "" {
+		return m.fit(helpStyle.Render("search: " + q + " (/ edit · esc clear)"))
+	}
+	return ""
 }
 
 // tabLines lays the tabs out in as many lines as the window needs, so many
 // targets (or long names) wrap instead of running off the right edge.
 func (m *Model) tabLines() []string {
 	labels := make([]string, 0, len(m.states)+1)
-	labels = append(labels, fmt.Sprintf("1 All (%d)", m.keyCount(-1)))
+	labels = append(labels, fmt.Sprintf("1 All (%s)", m.tabCount(-1)))
 	for i, st := range m.states {
 		name := sanitize.Text(st.target.Name, maxTabName)
 		labels = append(labels, fmt.Sprintf("%d %s %s", i+2, name, m.indicator(st, i)))
@@ -99,20 +122,17 @@ func (m *Model) indicator(st *targetState, idx int) string {
 	case st.status == statusFailed:
 		return "!"
 	case st.report != nil && st.report.Coverage.Partial:
-		return fmt.Sprintf("(%d) ~partial", m.keyCount(idx))
+		return fmt.Sprintf("(%s) ~partial", m.tabCount(idx))
 	}
-	return fmt.Sprintf("(%d)", m.keyCount(idx))
+	return fmt.Sprintf("(%s)", m.tabCount(idx))
 }
 
-// keyCount counts a target's keys, or every target's for -1.
-func (m *Model) keyCount(idx int) int {
-	n := 0
-	for i, st := range m.states {
-		if (idx < 0 || idx == i) && st.report != nil {
-			n += len(st.report.Keys)
-		}
+func (m *Model) tabCount(idx int) string {
+	matched, total := m.countKeys(idx)
+	if m.filtersActive() {
+		return fmt.Sprintf("%d/%d", matched, total)
 	}
-	return n
+	return fmt.Sprintf("%d", total)
 }
 
 func (m *Model) body() string {
@@ -143,7 +163,11 @@ func (m *Model) body() string {
 		if m.anyLoading() {
 			return out.String()
 		}
-		out.WriteString("no keys\n")
+		if m.filtersActive() {
+			out.WriteString("no matching keys\n")
+		} else {
+			out.WriteString("no keys\n")
+		}
 		return out.String()
 	}
 	out.WriteString(m.table.View())
@@ -239,6 +263,7 @@ func (m *Model) layout() {
 	m.table.SetRows(nil)
 	m.table.SetColumns(tc)
 	m.table.SetWidth(m.width)
+	m.searchInput.SetWidth(max(10, m.width-4))
 	// Title, tabs, spacer, header, notice, help, plus every extra tab line and
 	// the loading and failed lines the All tab prints above the table.
 	m.table.SetHeight(max(3, m.height-7-(len(m.tabLines())-1)-m.bannerLines()))
@@ -265,20 +290,15 @@ func (m *Model) refreshRows() {
 	cur := m.table.Cursor() // layout empties the table, which resets it
 	m.layout()
 	cols := m.visibleColumns()
-	var rows []table.Row
-	m.rowKeys = m.rowKeys[:0]
-	for i, st := range m.states {
-		if (m.active != 0 && m.active-1 != i) || st.report == nil {
-			continue
+	refs, _ := m.visibleKeys(m.active - 1)
+	rows := make([]table.Row, 0, len(refs))
+	m.rowKeys = refs
+	for _, ref := range refs {
+		row := make(table.Row, len(cols))
+		for j, c := range cols {
+			row[j] = c.cell(m, ref.key)
 		}
-		for _, k := range st.report.Keys {
-			row := make(table.Row, len(cols))
-			for j, c := range cols {
-				row[j] = c.cell(m, k)
-			}
-			rows = append(rows, row)
-			m.rowKeys = append(m.rowKeys, keyRef{state: i, key: k})
-		}
+		rows = append(rows, row)
 	}
 	m.table.SetRows(rows)
 	// Keep the selected row across a refresh, a resize or closing a view. The

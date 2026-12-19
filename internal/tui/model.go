@@ -7,6 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/table"
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
@@ -72,6 +73,12 @@ type Model struct {
 	table  table.Model
 	spin   spinner.Model
 
+	searching      bool
+	searchInput    textinput.Model
+	statusFilter   string
+	findingsFilter findingsFilter
+	sortMode       sortMode
+
 	width, height int
 	notice        string
 
@@ -96,13 +103,18 @@ func New(ctx context.Context, cfg Config) *Model {
 	if now == nil {
 		now = time.Now
 	}
+	ti := textinput.New()
+	ti.Prompt = "/ "
+	ti.Placeholder = "search keys (esc clears, enter keeps)"
+	ti.CharLimit = 200
 	m := &Model{
 		ctx: ctx, cancel: cancel, cfg: cfg, now: now,
-		table:  table.New(table.WithFocused(true)),
-		pane:   newPane(),
-		spin:   spinner.New(spinner.WithSpinner(spinner.Dot)),
-		width:  100,
-		height: 30,
+		table:       table.New(table.WithFocused(true)),
+		pane:        newPane(),
+		spin:        spinner.New(spinner.WithSpinner(spinner.Dot)),
+		searchInput: ti,
+		width:       100,
+		height:      30,
 	}
 	for _, t := range cfg.Targets {
 		m.states = append(m.states, &targetState{target: t, status: statusLoading, gen: 1})
@@ -150,6 +162,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.key(msg)
+	default:
+		if m.searching {
+			prev := m.searchInput.Value()
+			var cmd tea.Cmd
+			m.searchInput, cmd = m.searchInput.Update(msg)
+			if v := m.searchInput.Value(); clean(v) != v {
+				m.searchInput.SetValue(clean(v))
+			}
+			if m.searchInput.Value() != prev {
+				m.refreshRows()
+				m.table.GotoTop()
+			}
+			return m, cmd
+		}
 	}
 	return m, nil
 }
@@ -178,6 +204,9 @@ func (m *Model) finish(msg auditMsg) {
 
 func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
+	if m.searching {
+		return m.searchKey(msg)
+	}
 	if m.mode != modeTable {
 		return m.paneKey(msg)
 	}
@@ -191,6 +220,33 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "q", "ctrl+c":
 		m.cancel()
 		return m, tea.Quit
+	case "/":
+		m.searching = true
+		cmd := m.searchInput.Focus()
+		m.refreshRows()
+		return m, cmd
+	case "esc":
+		if m.searchInput.Value() != "" {
+			m.searchInput.SetValue("")
+			m.refreshRows()
+			m.table.GotoTop()
+		}
+		return m, nil
+	case "f":
+		m.cycleStatusFilter()
+		m.refreshRows()
+		m.table.GotoTop()
+		return m, nil
+	case "F":
+		m.findingsFilter = m.findingsFilter.next()
+		m.refreshRows()
+		m.table.GotoTop()
+		return m, nil
+	case "s":
+		m.sortMode = m.sortMode.next()
+		m.refreshRows()
+		m.table.GotoTop()
+		return m, nil
 	case "tab", "right", "l":
 		m.selectTab((m.active + 1) % (len(m.states) + 1))
 		return m, nil
@@ -212,6 +268,33 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.table, cmd = m.table.Update(msg)
+	return m, cmd
+}
+
+func (m *Model) searchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		m.cancel()
+		return m, tea.Quit
+	case "esc":
+		m.searching = false
+		m.searchInput.SetValue("")
+		m.searchInput.Blur()
+		m.refreshRows()
+		m.table.GotoTop()
+		return m, nil
+	case "enter":
+		m.searching = false
+		m.searchInput.Blur()
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.searchInput, cmd = m.searchInput.Update(msg)
+	if v := m.searchInput.Value(); clean(v) != v {
+		m.searchInput.SetValue(clean(v))
+	}
+	m.refreshRows()
+	m.table.GotoTop()
 	return m, cmd
 }
 
