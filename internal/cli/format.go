@@ -348,8 +348,9 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 // allow, falling back to the owner ID.
 func ownerLabel(k model.Key, principals map[string]model.Principal) string {
 	id := k.OwnerID
-	if id == "" {
-		// OpenRouter keys have a creator and no separate owner.
+	if id == "" && k.Provider == "openrouter" {
+		// OpenRouter keys have a creator and no separate owner. Elsewhere a
+		// creator is not an owner, so a key without one shows "-".
 		id = k.CreatedBy
 	}
 	p := principals[id]
