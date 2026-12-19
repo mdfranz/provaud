@@ -280,7 +280,7 @@ A read-only Charmbracelet viewer for the keys of every configured target. It reu
 
 1. **Layering:** `internal/tui` imports `app`, `config`, `model`, `sanitize` and `logging`, and never `cli` or `mcp`. `cmd/provaud` calls `tui.Run`. The setup `cli` does today (logger, run ID, `app.Options`) moves to a shared helper that both front ends use, so behaviour of `audit`, `list` and `get` does not change.
 2. **Viewer only:** no snapshots and no request database. `provaud tui` rejects `--state`, `--state-dir` and `--json` as usage errors. The request log is still written, to its file only; nothing is written to stdout or stderr while the alternate screen is up.
-3. **Fails before the alternate screen** when no targets are configured or stdin/stdout is not a terminal (a standard-library character-device check; no `golang.org/x/term`).
+3. **Fails before the alternate screen** when no targets are configured or stdin/stdout is not a terminal. The check uses `charmbracelet/x/term`, which Bubble Tea already requires: a character-device test alone would accept `/dev/null`.
 4. **One failing target never blocks the others.** Each target loads independently and shows its own error.
 5. **Refresh is a full audit** (Anthropic alone makes dozens of calls), so refresh has an in-flight guard and a cooldown, and quitting cancels in-flight audits through the context.
 6. **Every provider string is sanitized** (`internal/sanitize`) in one rendering helper, error text included.

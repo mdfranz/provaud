@@ -14,7 +14,6 @@ import (
 
 	"github.com/mdfranz/provaud/internal/app"
 	"github.com/mdfranz/provaud/internal/config"
-	"github.com/mdfranz/provaud/internal/logging"
 	"github.com/mdfranz/provaud/internal/model"
 	"github.com/mdfranz/provaud/internal/store"
 )
@@ -22,9 +21,11 @@ import (
 const usage = `usage: provaud audit [target|provider] [flags]
        provaud list <target|provider> <object> [flags]
        provaud get <target|provider> <object> <id|name> [flags]
+       provaud tui [target|provider] [flags]
 
 audit checks provider API keys and, with --state, reports changes since the last audit. list
-shows every object of one kind and get shows one. Read-only.
+shows every object of one kind and get shows one. tui browses keys in a terminal (run
+"provaud tui --help"). Read-only.
 
 objects: keys, workspaces (or projects), users
 
@@ -237,28 +238,12 @@ func Run(ctx context.Context, args []string, env Env) int {
 }
 
 func execute(ctx context.Context, opts options, targets []config.Target, multi bool, env Env) (err error) {
-	path, err := logging.Path(env.Getenv)
+	sess, err := app.OpenSession(env.Getenv, env.App)
 	if err != nil {
 		return err
 	}
-	log, closer, err := logging.Open(path, env.Getenv("PROVAUD_LOG_LEVEL"))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = closer.Close() }() // records are written unbuffered
-	runID := logging.NewRunID()
-	log = log.With("run_id", runID)
-	log.Info("run started")
-	defer func() {
-		if err != nil {
-			log.Error("run finished", "outcome", "error", "error", err.Error())
-			return
-		}
-		log.Info("run finished", "outcome", "ok")
-	}()
-
-	o := env.App
-	o.Getenv, o.Log, o.RunID = env.Getenv, log, runID
+	defer func() { sess.Finish(err) }()
+	log, runID, o := sess.Log, sess.RunID, sess.Options
 	if opts.usageLookback != 0 {
 		o.UsageLookbackDays = opts.usageLookback
 	}
