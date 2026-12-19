@@ -135,7 +135,7 @@ func AuditAnthropic(ctx context.Context, t config.Target, th model.Thresholds, o
 		Usage:         window,
 	}
 	if o.StateDir != "" {
-		report.Changes, err = snapshot(ctx, o.StateDir, report, key)
+		report.Changes, err = snapshot(ctx, o.StateDir, &report, key, anthropicChecker(staleAsOf, orgData.ctx))
 		if err != nil {
 			return model.Report{}, err
 		}

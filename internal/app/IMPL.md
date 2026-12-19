@@ -11,7 +11,7 @@
 | [anthropic_usage.go](anthropic_usage.go) | `applyUsage` infers last use from attributed usage buckets and attaches cost only for a complete cost window. The default is at least 90 days where available, with a floor of the stale threshold plus three days and a cap of 364 days. |
 | [openai.go](openai.go) | `AuditOpenAI`, key normalization and checks. Deduplicates Admin list entries against project keys and keeps unmatched non-Admin entries as unknown. |
 | [openai_owners.go](openai_owners.go) | Builds principals from organization members, active-project service accounts, and inline owners on retained keys. |
-| [snapshots.go](snapshots.go) | `captureSnapshot` projects keys onto persisted fields. `compareSnapshots` compares by stable key ID and skips incompatible coverage. An organization change aborts before a new snapshot is saved. |
+| [snapshots.go](snapshots.go) | `carryForwardLastUsed` restores missing `last_used_at` values from the previous snapshot (never across organizations, partial snapshots, or disjoint workspaces); when it restores any, `snapshot` re-audits the keys with the provider's checker so findings match the restored value. `captureSnapshot` stores normalized key records (without per-key usage/cost), findings, and principals while checking/redacting credential values across all fields. `compareSnapshots` diffs configuration fields by stable key ID, skips incompatible coverage, and stays backward-compatible with v1 snapshots without treating `last_used_at` or findings as changes. An organization change aborts before a new snapshot is saved. |
 
 ## Checks and thresholds
 
@@ -25,6 +25,6 @@ CLI defaults and input validation live in [cli.go](../cli/cli.go). Configurable 
 | [anthropic_org.go](anthropic_org.go) | `default-workspace`, `orphaned`, `excess-admins` above three organization admins, and `stale-invite` for expired pending invites or invites pending over seven days. |
 | [openai.go](openai.go) | `inactive`, `expired`, `stale`, `no-expiry`, `expiring`, `old`, and `excess-admin` above two active Admin keys. A stale finding needs a last-used timestamp. Posture reports `admin-key-unverified`. |
 
-The app unit tests cover shared checking, Anthropic governance and usage. The [CLI tests](../cli/IMPL.md) run collectors against the fake providers and cover snapshot diffs.
+The app unit tests cover shared checking, Anthropic governance and usage, and snapshots. The [CLI tests](../cli/IMPL.md) run collectors against the fake providers and cover snapshot diffs and carry-forward.
 
 See [Architecture](../../ARCHITECTURE.md).

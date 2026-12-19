@@ -165,7 +165,7 @@ func AuditOpenAI(ctx context.Context, t config.Target, th model.Thresholds, o Op
 		},
 	}
 	if o.StateDir != "" {
-		report.Changes, err = snapshot(ctx, o.StateDir, report, key)
+		report.Changes, err = snapshot(ctx, o.StateDir, &report, key, openAIChecker(admins))
 		if err != nil {
 			return model.Report{}, err
 		}

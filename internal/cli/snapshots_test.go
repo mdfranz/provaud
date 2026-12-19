@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/mdfranz/provaud/internal/model"
+	"github.com/mdfranz/provaud/internal/store"
+	"github.com/mdfranz/provaud/internal/testopenai"
 	"github.com/mdfranz/provaud/internal/testrouter"
 )
 
@@ -44,8 +46,14 @@ func TestSnapshotDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(body, []byte(testrouter.Key)) || bytes.Contains(body, []byte("example-masked-hint")) {
-		t.Error("snapshot contains a credential or key hint")
+	if bytes.Contains(body, []byte(testrouter.Key)) {
+		t.Error("snapshot contains the audit credential")
+	}
+	if bytes.Contains(body, []byte("usage_usd")) || bytes.Contains(body, []byte("byok_usage_usd")) {
+		t.Error("snapshot stores per-key usage or cost")
+	}
+	if !bytes.Contains(body, []byte("example-masked-hint")) {
+		t.Error("snapshot omits redacted key hint")
 	}
 
 	current := testrouter.New(t)
@@ -171,4 +179,103 @@ func snapshotFiles(t *testing.T, stateDir string) []string {
 		t.Fatal(err)
 	}
 	return files
+}
+
+func TestOpenAIDeletedKeyCarryForward(t *testing.T) {
+	stateHome := t.TempDir()
+	stateDir := filepath.Join(stateHome, "provaud")
+	lastUsed := openAINow.AddDate(0, 0, -5).UTC()
+	s := testopenai.New(t)
+	s.Projects = []map[string]any{
+		{"id": "proj_EXAMPLE_A", "name": "example-a", "status": "active"},
+	}
+	s.Users = []map[string]any{
+		{"id": "user-EXAMPLE", "name": "Example Person", "email": "person@example.com", "role": "owner"},
+	}
+	s.ProjectKeys["proj_EXAMPLE_A"] = []map[string]any{
+		projectKey("key_EXAMPLE_1", map[string]any{
+			"last_used_at": lastUsed.Unix(),
+			"expires_at":   nil,
+		}),
+	}
+
+	first := readReport(t, runOpenAI(t, s, stateHome, testopenai.Key, "--state", "--json"))
+	if first.Changes == nil || first.Changes.Status != model.SnapshotNoBaseline {
+		t.Fatalf("first changes: %+v", first.Changes)
+	}
+
+	history, err := store.OpenSnapshots(stateDir, "openai", "openai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap1, err := history.Latest()
+	if err != nil || snap1 == nil {
+		t.Fatalf("load first snapshot: %v %+v", err, snap1)
+	}
+	files, err := filepath.Glob(filepath.Join(stateDir, "snapshots", "openai", "openai", "*.snapshot.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("openai snapshot files: %v, %v", files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{testopenai.Key, "usage_usd", "byok_usage_usd"} {
+		if bytes.Contains(raw, []byte(forbidden)) {
+			t.Errorf("openai snapshot contains %q", forbidden)
+		}
+	}
+	if snap1.Version != 2 || len(snap1.Keys) != 1 || len(snap1.Principals) != 1 {
+		t.Fatalf("first snapshot metadata: %+v", snap1)
+	}
+	sk := snap1.Keys[0]
+	if sk.Hint != "sk-proj-***EXAMPLE" || sk.Class != "inference" || sk.ContainerName != "example-a" ||
+		sk.OwnerID != "user-EXAMPLE" || sk.OwnerType != "user" || sk.CreatedAt.IsZero() ||
+		sk.LastUsedAt == nil || !sk.LastUsedAt.Equal(lastUsed) || sk.LastUsedSource != model.LastUsedDirect ||
+		len(sk.Findings) == 0 {
+		t.Errorf("first snapshot key incomplete: %+v", sk)
+	}
+	if snap1.Principals[0].Email != "person@example.com" || snap1.Principals[0].Name != "Example Person" {
+		t.Errorf("first snapshot principal: %+v", snap1.Principals[0])
+	}
+
+	// OpenAI drops last_used_at once a key is deleted.
+	s.ProjectKeys["proj_EXAMPLE_A"] = []map[string]any{
+		projectKey("key_EXAMPLE_1", map[string]any{
+			"status":       "inactive",
+			"deleted_at":   openAINow.AddDate(0, 0, -1).Unix(),
+			"last_used_at": nil,
+			"expires_at":   nil,
+		}),
+	}
+	second := readReport(t, runOpenAI(t, s, stateHome, testopenai.Key, "--state", "--json"))
+	if len(second.Keys) != 1 {
+		t.Fatalf("second report keys: %d", len(second.Keys))
+	}
+	gotKey := second.Keys[0]
+	if gotKey.LastUsedAt == nil || !gotKey.LastUsedAt.Equal(lastUsed) || gotKey.LastUsedSource != model.LastUsedCarriedForward {
+		t.Errorf("report key did not carry forward last_used_at: %+v", gotKey.Key)
+	}
+	if second.Changes == nil || second.Changes.Status != model.SnapshotCompared || len(second.Changes.Changed) != 1 ||
+		!slices.Equal(second.Changes.Changed[0].Fields, []string{"status", "disabled"}) {
+		t.Errorf("second diff = %+v, want only [status disabled]", second.Changes)
+	}
+	snap2, err := history.Latest()
+	if err != nil || snap2 == nil {
+		t.Fatalf("load second snapshot: %v", err)
+	}
+	if snap2.Keys[0].LastUsedAt == nil || !snap2.Keys[0].LastUsedAt.Equal(lastUsed) ||
+		snap2.Keys[0].LastUsedSource != model.LastUsedCarriedForward {
+		t.Errorf("second snapshot did not persist carried-forward last_used_at: %+v", snap2.Keys[0])
+	}
+
+	// Third run keeps the carried-forward value and reports no changes.
+	third := readReport(t, runOpenAI(t, s, stateHome, testopenai.Key, "--state", "--json"))
+	if third.Keys[0].LastUsedAt == nil || !third.Keys[0].LastUsedAt.Equal(lastUsed) ||
+		third.Keys[0].LastUsedSource != model.LastUsedCarriedForward {
+		t.Errorf("third report key lost carried-forward last_used_at: %+v", third.Keys[0].Key)
+	}
+	if third.Changes == nil || len(third.Changes.Changed) != 0 || len(third.Changes.New) != 0 || len(third.Changes.Vanished) != 0 {
+		t.Errorf("third diff unexpected: %+v", third.Changes)
+	}
 }

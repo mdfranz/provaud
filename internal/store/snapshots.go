@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	snapshotVersion = 1
-	snapshotSuffix  = ".snapshot.json"
+	minSnapshotVersion = 1
+	snapshotVersion    = 2
+	snapshotSuffix     = ".snapshot.json"
 )
 
-// Snapshot holds the key configuration and coverage observed in one audit.
+// Snapshot holds the normalized keys, principals and coverage observed in one audit.
 type Snapshot struct {
 	Version      int                 `json:"version"`
 	OrgID        string              `json:"org_id,omitempty"`
@@ -27,6 +28,7 @@ type Snapshot struct {
 	Partial      bool                `json:"partial"`
 	WorkspaceIDs []string            `json:"workspace_ids"`
 	Keys         []model.SnapshotKey `json:"keys"`
+	Principals   []model.Principal   `json:"principals,omitempty"`
 }
 
 // Snapshots is the private history directory for a provider and target.
@@ -64,7 +66,7 @@ func (s Snapshots) Latest() (*Snapshot, error) {
 		if err := json.Unmarshal(body, &snapshot); err != nil {
 			return nil, fmt.Errorf("decode previous snapshot: %w", err)
 		}
-		if snapshot.Version != snapshotVersion || snapshot.Keys == nil || snapshot.WorkspaceIDs == nil || snapshot.GeneratedAt.IsZero() {
+		if snapshot.Version < minSnapshotVersion || snapshot.Version > snapshotVersion || snapshot.Keys == nil || snapshot.WorkspaceIDs == nil || snapshot.GeneratedAt.IsZero() {
 			return nil, errors.New("previous snapshot has an unsupported version or missing data")
 		}
 		return &snapshot, nil
