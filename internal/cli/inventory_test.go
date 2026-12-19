@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mdfranz/provaud/internal/app"
+	"github.com/mdfranz/provaud/internal/model"
 	"github.com/mdfranz/provaud/internal/provider/anthropic"
 	"github.com/mdfranz/provaud/internal/provider/openai"
 	"github.com/mdfranz/provaud/internal/provider/openrouter"
@@ -96,7 +97,7 @@ func TestListEveryProviderAndObject(t *testing.T) {
 		{"openrouter", "keys", []string{"3 keys", "ID", "hash-ws-a-alpha", "WORKSPACE"}},
 		{"openrouter", "workspaces", []string{"2 workspaces", "ws-a", "name of ws-b", "KEYS"}},
 		{"openrouter", "users", []string{"2 users", "user-a", "admin", "member"}},
-		{"anthropic", "keys", []string{"1 keys", "key_EXAMPLE_ANT", "ant-key"}},
+		{"anthropic", "keys", []string{"1 keys", "key_EXAMPLE_ANT", "ant-key", "OWNER"}},
 		{"anthropic", "workspaces", []string{"wrkspc_EXAMPLE", "Example Workspace", "default"}},
 		{"anthropic", "users", []string{"1 users", "user_EXAMPLE", "user@example.com"}},
 		{"openai", "keys", []string{"1 keys", "key_EXAMPLE_OAI", "CLASS", "OWNER"}},
@@ -247,5 +248,22 @@ func TestInventoryUsage(t *testing.T) {
 	}
 	if r := e.run(t, "get", "openrouter", "key", "--", "-nope"); r.code != 1 || !strings.Contains(r.errOut, `"-nope"`) {
 		t.Errorf("%+v", r)
+	}
+}
+
+func TestOwnerLabelCreatorFallback(t *testing.T) {
+	principals := map[string]model.Principal{"user_EXAMPLE": {Email: "user@example.com"}}
+	for _, tc := range []struct {
+		name string
+		key  model.Key
+		want string
+	}{
+		{"anthropic creator only", model.Key{Provider: "anthropic", CreatedBy: "user_EXAMPLE"}, "-"},
+		{"anthropic owner", model.Key{Provider: "anthropic", OwnerID: "user_EXAMPLE", CreatedBy: "other"}, "user@example.com"},
+		{"openrouter creator", model.Key{Provider: "openrouter", CreatedBy: "user_EXAMPLE"}, "user@example.com"},
+	} {
+		if got := ownerLabel(tc.key, principals); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

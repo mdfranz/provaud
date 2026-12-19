@@ -192,7 +192,7 @@ func writeKeyTable(b *bytes.Buffer, r model.Report, inventory bool) error {
 		header = pick(header, columns)
 		container = "PROJECT"
 	}
-	if openAI || openRouter {
+	if anthropic || openAI || openRouter {
 		header = slices.Insert(header, 2, "OWNER")
 	}
 	if showWorkspace {
@@ -239,7 +239,7 @@ func writeKeyTable(b *bytes.Buffer, r model.Report, inventory bool) error {
 				}
 			}
 		}
-		if openAI || openRouter {
+		if anthropic || openAI || openRouter {
 			row = slices.Insert(row, 2, sanitize.Text(ownerLabel(k.Key, principals), nameWidth))
 		}
 		if showWorkspace {
@@ -348,8 +348,9 @@ func keyRow(k model.AuditedKey, now time.Time) []string {
 // allow, falling back to the owner ID.
 func ownerLabel(k model.Key, principals map[string]model.Principal) string {
 	id := k.OwnerID
-	if id == "" {
-		// OpenRouter keys have a creator and no separate owner.
+	if id == "" && k.Provider == "openrouter" {
+		// OpenRouter keys have a creator and no separate owner. Elsewhere a
+		// creator is not an owner, so a key without one shows "-".
 		id = k.CreatedBy
 	}
 	p := principals[id]

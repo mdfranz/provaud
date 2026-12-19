@@ -176,7 +176,7 @@ func normalize(t config.Target, workspaces []openrouter.Workspace, keys []openro
 			UsageUSD: &k.Usage, BYOKUsageUSD: &k.BYOKUsage,
 		}
 		if k.CreatorUserID != nil {
-			n.CreatedBy = *k.CreatorUserID
+			n.CreatedBy, n.CreatedByType = *k.CreatorUserID, "user"
 		}
 		if k.LimitReset != nil {
 			n.LimitReset = *k.LimitReset
