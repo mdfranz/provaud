@@ -52,8 +52,8 @@ Always work on a branch in its own worktree, never in the primary checkout. Othe
 
 - Use the standard Go toolchain: `go build ./...`, `go test ./...`, `go vet ./...`, `gofmt -l .`.
 - **No race testing locally:** don't run `go test -race` here; some machines can't. It belongs in CI (#5).
-- **Dependencies:** prefer the standard library. Don't add a module version published less than
-  2 days ago, and change `go.mod` versions only as an explicit, stated change.
+- **Dependencies:** prefer the standard library, and change `go.mod` versions only as an explicit,
+  stated change.
 - Lint suppressions name the specific check and give a reason; never a blanket ignore.
 
 ## Live testing
