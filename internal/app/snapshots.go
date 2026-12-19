@@ -13,7 +13,10 @@ import (
 	"github.com/mdfranz/provaud/internal/store"
 )
 
-func snapshot(ctx context.Context, dir string, report *model.Report, credential secrets.Secret) (*model.SnapshotDiff, error) {
+// snapshot compares the report with the previous snapshot and saves a new one.
+// check is the provider's checker: when carry-forward restores a last_used_at,
+// the keys are audited again so findings agree with the value the report shows.
+func snapshot(ctx context.Context, dir string, report *model.Report, credential secrets.Secret, check checker) (*model.SnapshotDiff, error) {
 	history, err := store.OpenSnapshots(dir, report.Provider, report.Target)
 	if err != nil {
 		return nil, err
@@ -27,7 +30,13 @@ func snapshot(ctx context.Context, dir string, report *model.Report, credential 
 	if previous != nil && previous.OrgID != report.OrgID {
 		return nil, errors.New("the credential reached a different organization than the previous snapshot; use another --state-dir if this is intended")
 	}
-	carryForwardLastUsed(previous, report)
+	if carryForwardLastUsed(previous, report) {
+		keys := make([]model.Key, len(report.Keys))
+		for i, k := range report.Keys {
+			keys[i] = k.Key
+		}
+		report.Keys = audit(keys, check, report.Thresholds, report.GeneratedAt)
+	}
 	current, err := captureSnapshot(*report, credential)
 	if err != nil {
 		return nil, err
@@ -44,16 +53,17 @@ func snapshot(ctx context.Context, dir string, report *model.Report, credential 
 
 // carryForwardLastUsed restores a key's previous last_used_at when the
 // provider stops returning one (e.g., deleted OpenAI keys). Values are never
-// carried across organizations, partial snapshots, or disjoint workspaces.
-func carryForwardLastUsed(previous *store.Snapshot, report *model.Report) {
+// carried across organizations, partial snapshots, or disjoint workspaces. It
+// reports whether any key changed.
+func carryForwardLastUsed(previous *store.Snapshot, report *model.Report) bool {
 	if previous == nil || previous.OrgID != report.OrgID {
-		return
+		return false
 	}
 	if previous.Partial || report.Coverage.Partial {
-		return
+		return false
 	}
 	if report.OrgID == "" && !overlaps(previous.WorkspaceIDs, report.Coverage.WorkspaceIDs) {
-		return
+		return false
 	}
 	prevLastUsed := make(map[string]time.Time, len(previous.Keys))
 	for _, k := range previous.Keys {
@@ -65,6 +75,7 @@ func carryForwardLastUsed(previous *store.Snapshot, report *model.Report) {
 		}
 		prevLastUsed[k.ID] = *k.LastUsedAt
 	}
+	changed := false
 	for i := range report.Keys {
 		k := &report.Keys[i]
 		if k.LastUsedAt != nil {
@@ -74,8 +85,10 @@ func carryForwardLastUsed(previous *store.Snapshot, report *model.Report) {
 			carried := at
 			k.LastUsedAt = &carried
 			k.LastUsedSource = model.LastUsedCarriedForward
+			changed = true
 		}
 	}
+	return changed
 }
 
 func captureSnapshot(report model.Report, credential secrets.Secret) (store.Snapshot, error) {

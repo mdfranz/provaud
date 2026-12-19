@@ -152,7 +152,7 @@ func AuditOpenRouter(ctx context.Context, t config.Target, th model.Thresholds, 
 		OrgFindings: orgData.findings,
 	}
 	if o.StateDir != "" {
-		report.Changes, err = snapshot(ctx, o.StateDir, &report, key)
+		report.Changes, err = snapshot(ctx, o.StateDir, &report, key, openRouterChecker(orgData))
 		if err != nil {
 			return model.Report{}, err
 		}

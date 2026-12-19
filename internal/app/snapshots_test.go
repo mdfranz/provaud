@@ -87,7 +87,7 @@ func TestSnapshotFullRecordAndOmittedUsage(t *testing.T) {
 	cred := secrets.New("sk-EXAMPLE-SECRET")
 	report := testReport(now)
 
-	diff, err := snapshot(context.Background(), dir, &report, cred)
+	diff, err := snapshot(context.Background(), dir, &report, cred, check)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 			r.Keys[0].LastUsedAt = &lastUsed
 			r.Keys[0].LastUsedSource = model.LastUsedDirect
 		})
-		if _, err := snapshot(context.Background(), dir, &r1, cred); err != nil {
+		if _, err := snapshot(context.Background(), dir, &r1, cred, check); err != nil {
 			t.Fatal(err)
 		}
 
@@ -160,7 +160,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 			r.Keys[0].LastUsedAt = nil
 			r.Keys[0].LastUsedSource = model.LastUsedUnavailable
 		})
-		diff2, err := snapshot(context.Background(), dir, &r2, cred)
+		diff2, err := snapshot(context.Background(), dir, &r2, cred, check)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,7 +177,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 			r.Keys[0].LastUsedAt = nil
 			r.Keys[0].LastUsedSource = model.LastUsedUnavailable
 		})
-		if _, err := snapshot(context.Background(), dir, &r3, cred); err != nil {
+		if _, err := snapshot(context.Background(), dir, &r3, cred, check); err != nil {
 			t.Fatal(err)
 		}
 		if r3.Keys[0].LastUsedAt == nil || !r3.Keys[0].LastUsedAt.Equal(lastUsed) ||
@@ -191,7 +191,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 			r.Keys[0].LastUsedAt = &fresh
 			r.Keys[0].LastUsedSource = model.LastUsedDirect
 		})
-		diff4, err := snapshot(context.Background(), dir, &r4, cred)
+		diff4, err := snapshot(context.Background(), dir, &r4, cred, check)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +207,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 	t.Run("never carry across different organizations", func(t *testing.T) {
 		dir := t.TempDir()
 		r1 := testReport(now)
-		if _, err := snapshot(context.Background(), dir, &r1, cred); err != nil {
+		if _, err := snapshot(context.Background(), dir, &r1, cred, check); err != nil {
 			t.Fatal(err)
 		}
 		r2 := testReport(now.Add(24*time.Hour), func(r *model.Report) {
@@ -216,7 +216,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 			r.Keys[0].LastUsedAt = nil
 			r.Keys[0].LastUsedSource = model.LastUsedUnavailable
 		})
-		if _, err := snapshot(context.Background(), dir, &r2, cred); err == nil {
+		if _, err := snapshot(context.Background(), dir, &r2, cred, check); err == nil {
 			t.Fatal("expected org mismatch error")
 		}
 		if r2.Keys[0].LastUsedAt != nil || r2.Keys[0].LastUsedSource != model.LastUsedUnavailable {
@@ -241,7 +241,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 					r.Keys[0].LastUsedAt = &lastUsed
 					r.Keys[0].LastUsedSource = model.LastUsedDirect
 				})
-				if _, err := snapshot(context.Background(), dir, &r1, cred); err != nil {
+				if _, err := snapshot(context.Background(), dir, &r1, cred, check); err != nil {
 					t.Fatal(err)
 				}
 				r2 := testReport(now.Add(24*time.Hour), func(r *model.Report) {
@@ -249,7 +249,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 					r.Keys[0].LastUsedAt = nil
 					r.Keys[0].LastUsedSource = model.LastUsedUnavailable
 				})
-				if _, err := snapshot(context.Background(), dir, &r2, cred); err != nil {
+				if _, err := snapshot(context.Background(), dir, &r2, cred, check); err != nil {
 					t.Fatal(err)
 				}
 				if r2.Keys[0].LastUsedAt != nil || r2.Keys[0].LastUsedSource != model.LastUsedUnavailable {
@@ -267,7 +267,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 			r.Keys[0].OrgID = ""
 			r.Keys[0].LastUsedAt = &lastUsed
 		})
-		if _, err := snapshot(context.Background(), dir, &r1, cred); err != nil {
+		if _, err := snapshot(context.Background(), dir, &r1, cred, check); err != nil {
 			t.Fatal(err)
 		}
 		r2 := testReport(now.Add(24*time.Hour), func(r *model.Report) {
@@ -277,7 +277,7 @@ func TestSnapshotCarryForwardRules(t *testing.T) {
 			r.Keys[0].LastUsedAt = nil
 			r.Keys[0].LastUsedSource = model.LastUsedUnavailable
 		})
-		diff, err := snapshot(context.Background(), dir, &r2, cred)
+		diff, err := snapshot(context.Background(), dir, &r2, cred, check)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -323,7 +323,7 @@ func TestSnapshotV1CompatibilityAndNonDiffedFields(t *testing.T) {
 			r.Provider, r.Target, r.OrgID = "openrouter", "openrouter", ""
 			r.Keys[0].Provider, r.Keys[0].Target, r.Keys[0].OrgID = "openrouter", "openrouter", ""
 		})
-		diff, err := snapshot(context.Background(), dir, &r, cred)
+		diff, err := snapshot(context.Background(), dir, &r, cred, check)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -361,7 +361,7 @@ func TestSnapshotV1CompatibilityAndNonDiffedFields(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := testReport(now)
-		diff, err := snapshot(context.Background(), dir, &r, cred)
+		diff, err := snapshot(context.Background(), dir, &r, cred, check)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -373,7 +373,7 @@ func TestSnapshotV1CompatibilityAndNonDiffedFields(t *testing.T) {
 	t.Run("changing non-diffed fields reports no changes", func(t *testing.T) {
 		dir := t.TempDir()
 		r1 := testReport(now)
-		if _, err := snapshot(context.Background(), dir, &r1, cred); err != nil {
+		if _, err := snapshot(context.Background(), dir, &r1, cred, check); err != nil {
 			t.Fatal(err)
 		}
 		newerUse := now.Add(12 * time.Hour)
@@ -386,7 +386,7 @@ func TestSnapshotV1CompatibilityAndNonDiffedFields(t *testing.T) {
 			r.Keys[0].Findings = []model.Finding{{Check: CheckOld, Severity: model.Low, Detail: "changed finding"}}
 			r.Principals[0].Name = "Renamed Person"
 		})
-		diff, err := snapshot(context.Background(), dir, &r2, cred)
+		diff, err := snapshot(context.Background(), dir, &r2, cred, check)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -454,4 +454,59 @@ func TestSnapshotSecretContainment(t *testing.T) {
 			t.Errorf("%s not redacted: %q", name, val)
 		}
 	}
+}
+
+// A restored last_used_at must be what the findings are judged on: the first
+// audit sees no last use and would call the key stale.
+func TestSnapshotCarryForwardReauditsFindings(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	lastUsed := now.AddDate(0, 0, -4)
+	th := model.Thresholds{StaleDays: 30, MaxAgeDays: 90, ExpiryDays: 14}
+	cred := secrets.New("sk-EXAMPLE-SECRET")
+	dir := t.TempDir()
+
+	r1 := testReport(now, func(r *model.Report) {
+		r.Thresholds = th
+		r.Keys[0].LastUsedAt = &lastUsed
+		r.Keys[0].LastUsedSource = model.LastUsedDirect
+	})
+	if _, err := snapshot(context.Background(), dir, &r1, cred, check); err != nil {
+		t.Fatal(err)
+	}
+
+	at := now.Add(10 * 24 * time.Hour)
+	r2 := testReport(at, func(r *model.Report) {
+		r.Thresholds = th
+		r.Keys[0].LastUsedAt = nil
+		r.Keys[0].LastUsedSource = model.LastUsedUnavailable
+	})
+	r2.Keys = audit([]model.Key{r2.Keys[0].Key}, check, th, at)
+	if !hasCheck(r2.Keys[0].Findings, CheckStale) {
+		t.Fatalf("setup: expected a stale finding before carry-forward: %+v", r2.Keys[0].Findings)
+	}
+	if _, err := snapshot(context.Background(), dir, &r2, cred, check); err != nil {
+		t.Fatal(err)
+	}
+	if r2.Keys[0].LastUsedSource != model.LastUsedCarriedForward {
+		t.Fatalf("not carried forward: %+v", r2.Keys[0].Key)
+	}
+	if hasCheck(r2.Keys[0].Findings, CheckStale) {
+		t.Errorf("report keeps a stale finding after carry-forward: %+v", r2.Keys[0].Findings)
+	}
+
+	saved, err := store.OpenSnapshots(dir, r2.Provider, r2.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := saved.Latest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasCheck(latest.Keys[0].Findings, CheckStale) {
+		t.Errorf("snapshot keeps a stale finding after carry-forward: %+v", latest.Keys[0].Findings)
+	}
+}
+
+func hasCheck(findings []model.Finding, name string) bool {
+	return slices.ContainsFunc(findings, func(f model.Finding) bool { return f.Check == name })
 }
