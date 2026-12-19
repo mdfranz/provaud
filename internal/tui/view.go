@@ -43,6 +43,9 @@ var (
 
 // View implements tea.Model.
 func (m *Model) View() tea.View {
+	if m.mode != modeTable {
+		return m.paneView()
+	}
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("provaud") + helpStyle.Render("  read-only key viewer") + "\n")
 	b.WriteString(strings.Join(m.tabLines(), "\n") + "\n\n")
@@ -51,7 +54,7 @@ func (m *Model) View() tea.View {
 	if m.notice != "" {
 		b.WriteString(m.fit(noticeStyle.Render(clean(m.notice))) + "\n")
 	}
-	b.WriteString(m.fit(helpStyle.Render("tab/1-9 switch · up/down move · r refresh · R refresh all · q quit · ~ last use inferred or carried forward")))
+	b.WriteString(m.fit(helpStyle.Render("tab/1-9 switch · up/down move · enter details · c coverage · r refresh · R refresh all · q quit · ~ last use inferred or carried forward")))
 	v := tea.NewView(b.String())
 	v.AltScreen = true
 	return v
@@ -258,9 +261,11 @@ func (m *Model) bannerLines() int {
 // refreshRows rebuilds the rows for the active tab, keeping the selection in
 // range.
 func (m *Model) refreshRows() {
+	cur := m.table.Cursor() // layout empties the table, which resets it
 	m.layout()
 	cols := m.visibleColumns()
 	var rows []table.Row
+	m.rowKeys = m.rowKeys[:0]
 	for i, st := range m.states {
 		if (m.active != 0 && m.active-1 != i) || st.report == nil {
 			continue
@@ -271,14 +276,14 @@ func (m *Model) refreshRows() {
 				row[j] = c.cell(m, k)
 			}
 			rows = append(rows, row)
+			m.rowKeys = append(m.rowKeys, keyRef{state: i, key: k})
 		}
 	}
 	m.table.SetRows(rows)
-	// The table clamps an empty list's cursor to -1, which would still be
-	// there when keys come back, leaving nothing selected.
-	if c := m.table.Cursor(); c < 0 || c >= len(rows) {
-		m.table.SetCursor(max(0, len(rows)-1))
-	}
+	// Keep the selected row across a refresh, a resize or closing a view. The
+	// table reports -1 for an empty list, which would still be there when keys
+	// come back, leaving nothing selected.
+	m.table.SetCursor(min(max(cur, 0), max(0, len(rows)-1)))
 }
 
 func firstNonEmpty(ss ...string) string {

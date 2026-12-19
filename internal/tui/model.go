@@ -7,6 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/table"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mdfranz/provaud/internal/app"
@@ -73,6 +74,14 @@ type Model struct {
 
 	width, height int
 	notice        string
+
+	// rowKeys is the key behind each table row, in row order. Anything that
+	// reorders or filters the rows must rebuild it in refreshRows.
+	rowKeys     []keyRef
+	mode        viewMode
+	pane        viewport.Model // the open detail or coverage view
+	paneHeading string
+	detail      keyRef // the key shown in the detail view
 }
 
 // New returns a model that has not started collecting: Init does that. The
@@ -90,6 +99,7 @@ func New(ctx context.Context, cfg Config) *Model {
 	m := &Model{
 		ctx: ctx, cancel: cancel, cfg: cfg, now: now,
 		table:  table.New(table.WithFocused(true)),
+		pane:   newPane(),
 		spin:   spinner.New(spinner.WithSpinner(spinner.Dot)),
 		width:  100,
 		height: 30,
@@ -126,6 +136,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.refreshRows()
+		m.renderPane()
 		return m, nil
 	case spinner.TickMsg:
 		if !m.anyLoading() {
@@ -162,11 +173,21 @@ func (m *Model) finish(msg auditMsg) {
 		st.status, st.report, st.err = statusReady, &report, ""
 	}
 	m.refreshRows()
+	m.afterFinish(msg.idx)
 }
 
 func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
+	if m.mode != modeTable {
+		return m.paneKey(msg)
+	}
 	switch k := msg.String(); k {
+	case "enter", "d":
+		m.openDetail()
+		return m, nil
+	case "c":
+		m.openCoverage()
+		return m, nil
 	case "q", "ctrl+c":
 		m.cancel()
 		return m, tea.Quit
@@ -205,6 +226,10 @@ func (m *Model) allIndexes() []int {
 func (m *Model) selectTab(n int) {
 	m.active = n
 	m.refreshRows()
+	if m.mode == modeCoverage {
+		m.renderPane()
+		m.pane.GotoTop()
+	}
 	m.table.GotoTop()
 }
 
@@ -240,6 +265,7 @@ func (m *Model) refresh(idxs []int) tea.Cmd {
 	case len(cmds) > 0:
 		cmds = append(cmds, m.spin.Tick)
 		m.refreshRows()
+		m.renderPane()
 	case busy > 0:
 		m.notice = "already refreshing"
 	case cooling > 0:
