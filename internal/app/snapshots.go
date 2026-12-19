@@ -160,7 +160,6 @@ func captureSnapshot(report model.Report, credential secrets.Secret) (store.Snap
 			OwnerID:        k.OwnerID,
 			OwnerType:      k.OwnerType,
 			Status:         k.Status,
-			Disabled:       k.Disabled,
 			CreatedAt:      k.CreatedAt,
 			LastUsedAt:     copyPtr(k.LastUsedAt),
 			LastUsedSource: k.LastUsedSource,
@@ -295,9 +294,6 @@ func changedFields(before, after model.SnapshotKey, previousVersion int, previou
 	}
 	if previousVersion >= 2 && before.OwnerType != after.OwnerType {
 		fields = append(fields, "owner_type")
-	}
-	if before.Disabled != after.Disabled {
-		fields = append(fields, "disabled")
 	}
 	if !equalOptional(before.SpendLimitUSD, after.SpendLimitUSD, func(a, b float64) bool { return a == b }) {
 		fields = append(fields, "spend_limit_usd")

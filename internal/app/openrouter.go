@@ -170,13 +170,12 @@ func normalize(t config.Target, workspaces []openrouter.Workspace, keys []openro
 		n := model.Key{
 			Target: t.Name, Provider: t.Provider, ID: k.Hash, Name: k.Name, Hint: k.Label, Class: "inference",
 			ContainerID: k.WorkspaceID, ContainerName: names[k.WorkspaceID], Status: model.StatusActive,
-			Disabled:  k.Disabled,
 			CreatedAt: k.CreatedAt, LastUsedAt: k.LastUsedAt, LastUsedSource: model.LastUsedDirect,
 			ExpiresAt: k.ExpiresAt, SpendLimitUSD: k.Limit, LimitHasBYOK: k.IncludeBYOKInLimit,
 			UsageUSD: &k.Usage, BYOKUsageUSD: &k.BYOKUsage,
 		}
 		if k.CreatorUserID != nil {
-			n.CreatedBy = *k.CreatorUserID
+			n.CreatedBy, n.CreatedByType = *k.CreatorUserID, "user"
 		}
 		if k.LimitReset != nil {
 			n.LimitReset = *k.LimitReset

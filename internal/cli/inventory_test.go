@@ -96,7 +96,7 @@ func TestListEveryProviderAndObject(t *testing.T) {
 		{"openrouter", "keys", []string{"3 keys", "ID", "hash-ws-a-alpha", "WORKSPACE"}},
 		{"openrouter", "workspaces", []string{"2 workspaces", "ws-a", "name of ws-b", "KEYS"}},
 		{"openrouter", "users", []string{"2 users", "user-a", "admin", "member"}},
-		{"anthropic", "keys", []string{"1 keys", "key_EXAMPLE_ANT", "ant-key"}},
+		{"anthropic", "keys", []string{"1 keys", "key_EXAMPLE_ANT", "ant-key", "OWNER"}},
 		{"anthropic", "workspaces", []string{"wrkspc_EXAMPLE", "Example Workspace", "default"}},
 		{"anthropic", "users", []string{"1 users", "user_EXAMPLE", "user@example.com"}},
 		{"openai", "keys", []string{"1 keys", "key_EXAMPLE_OAI", "CLASS", "OWNER"}},

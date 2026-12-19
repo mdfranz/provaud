@@ -192,7 +192,7 @@ func writeKeyTable(b *bytes.Buffer, r model.Report, inventory bool) error {
 		header = pick(header, columns)
 		container = "PROJECT"
 	}
-	if openAI || openRouter {
+	if anthropic || openAI || openRouter {
 		header = slices.Insert(header, 2, "OWNER")
 	}
 	if showWorkspace {
@@ -239,7 +239,7 @@ func writeKeyTable(b *bytes.Buffer, r model.Report, inventory bool) error {
 				}
 			}
 		}
-		if openAI || openRouter {
+		if anthropic || openAI || openRouter {
 			row = slices.Insert(row, 2, sanitize.Text(ownerLabel(k.Key, principals), nameWidth))
 		}
 		if showWorkspace {
