@@ -284,7 +284,7 @@ A read-only Charmbracelet viewer for the keys of every configured target. It reu
 4. **One failing target never blocks the others.** Each target loads independently and shows its own error.
 5. **Refresh is a full audit** (Anthropic alone makes dozens of calls), so refresh has an in-flight guard and a cooldown, and quitting cancels in-flight audits through the context.
 6. **Every provider string is sanitized** (`internal/sanitize`) in one rendering helper, error text included.
-7. **Dependencies:** Bubble Tea v2 on the `charm.land/*` paths (`bubbletea/v2` v2.4.1, `bubbles/v2` v2.2.2, `lipgloss/v2` v2.1.1). Never mix them with the v1 `github.com/charmbracelet/*` modules. Each new module, including transitive ones, must be at least 2 days old when added, and `govulncheck` stays green.
+7. **Dependencies:** Bubble Tea v2 on the `charm.land/*` paths (`bubbletea/v2` v2.4.1, `bubbles/v2` v2.2.2, `lipgloss/v2` v2.1.1). Never mix them with the v1 `github.com/charmbracelet/*` modules. `govulncheck` stays green.
 
 ---
 
