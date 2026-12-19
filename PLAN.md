@@ -12,7 +12,7 @@
 > 6. **State database and local logging.**
 > 7. **Pre-implementation verification backlog and open decisions.**
 >
-> **Explicitly deferred:** CLI subcommands/flags beyond `audit`, `list` and `get` (§8), interactive TUI views, remediation write flows, MCP tool schemas/transport, and external alerting/scheduling.
+> **Explicitly deferred:** CLI subcommands/flags beyond `audit`, `list`, `get` and `tui` (§8; the read-only terminal UI is scoped in §4.3), remediation write flows, MCP tool schemas/transport, and external alerting/scheduling.
 
 ---
 
@@ -228,7 +228,8 @@ Mirror `bskyban`'s unidirectional dependency tree (`cmd -> front ends -> app -> 
 ```text
 cmd/provaud
   ├── internal/cli          # CLI subcommands & text/JSON formatters (Phase 2)
-  └── (future: internal/mcp, internal/tui — neither imports the other)
+  ├── internal/tui          # Read-only terminal UI, `provaud tui` (§4.3)
+  └── (future: internal/mcp — no front end imports another)
         │
         ▼
   internal/app              # Orchestration: collect, normalize, check rules, diff snapshots
@@ -272,6 +273,18 @@ cmd/provaud
    Build `httptest`-based fake provider servers (mirroring `bskyban`'s `internal/testpds`) so `go test -race ./...` makes zero external network calls. OTLP export is deferred for now, keeping `internal/telemetry` as a future hook.
 8. **Untrusted remote metadata sanitization:**
    Provider-returned key names, descriptions, origins, and error strings may contain control sequences or untrusted text; sanitize at decode/display boundaries (mirroring `bskyban`'s `internal/termtext`).
+
+### 4.3 Terminal UI (`provaud tui`)
+
+A read-only Charmbracelet viewer for the keys of every configured target. It reuses `config.LoadOrImplicit`/`config.Select` and runs `app.AuditTarget`, so findings come with the inventory and the TUI makes no API calls of its own. Tracked as three issues: the skeleton, the detail and coverage views, and search/filter/sort.
+
+1. **Layering:** `internal/tui` imports `app`, `config`, `model`, `sanitize` and `logging`, and never `cli` or `mcp`. `cmd/provaud` calls `tui.Run`. The setup `cli` does today (logger, run ID, `app.Options`) moves to a shared helper that both front ends use, so behaviour of `audit`, `list` and `get` does not change.
+2. **Viewer only:** no snapshots and no request database. `provaud tui` rejects `--state`, `--state-dir` and `--json` as usage errors. The request log is still written, to its file only; nothing is written to stdout or stderr while the alternate screen is up.
+3. **Fails before the alternate screen** when no targets are configured or stdin/stdout is not a terminal (a standard-library character-device check; no `golang.org/x/term`).
+4. **One failing target never blocks the others.** Each target loads independently and shows its own error.
+5. **Refresh is a full audit** (Anthropic alone makes dozens of calls), so refresh has an in-flight guard and a cooldown, and quitting cancels in-flight audits through the context.
+6. **Every provider string is sanitized** (`internal/sanitize`) in one rendering helper, error text included.
+7. **Dependencies:** Bubble Tea v2 on the `charm.land/*` paths (`bubbletea/v2` v2.4.1, `bubbles/v2` v2.2.2, `lipgloss/v2` v2.1.1). Never mix them with the v1 `github.com/charmbracelet/*` modules. Each new module, including transitive ones, must be at least 2 days old when added, and `govulncheck` stays green.
 
 ---
 
