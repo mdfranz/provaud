@@ -41,25 +41,24 @@ const (
 type Key struct {
 	Target         string     `json:"target"`
 	Provider       string     `json:"provider"`
-	OrgID          string     `json:"org_id,omitempty"`
+	OrgID          string     `json:"org_id"`
 	ID             string     `json:"key_id"`
 	Name           string     `json:"name"`
-	Hint           string     `json:"key_hint,omitempty"`
+	Hint           string     `json:"key_hint"`
 	Class          string     `json:"key_class"`
-	ContainerID    string     `json:"container_id,omitempty"`
-	ContainerName  string     `json:"container_name,omitempty"`
-	CreatedBy      string     `json:"created_by,omitempty"`
-	CreatedByType  string     `json:"created_by_type,omitempty"`
-	OwnerID        string     `json:"owner_id,omitempty"`
-	OwnerType      string     `json:"owner_type,omitempty"`
+	ContainerID    string     `json:"container_id"`
+	ContainerName  string     `json:"container_name"`
+	CreatedBy      string     `json:"created_by"`
+	CreatedByType  string     `json:"created_by_type"`
+	OwnerID        string     `json:"owner_id"`
+	OwnerType      string     `json:"owner_type"`
 	Status         string     `json:"status"`
-	Disabled       bool       `json:"disabled"`
 	CreatedAt      time.Time  `json:"created_at"`
 	LastUsedAt     *time.Time `json:"last_used_at"`
 	LastUsedSource string     `json:"last_used_source"`
 	ExpiresAt      *time.Time `json:"expires_at"`
 	SpendLimitUSD  *float64   `json:"spend_limit_usd"`
-	LimitReset     string     `json:"limit_reset,omitempty"`
+	LimitReset     string     `json:"limit_reset"`
 	LimitHasBYOK   bool       `json:"limit_includes_byok"`
 	UsageUSD       *float64   `json:"usage_usd"`      // nil when not reported
 	BYOKUsageUSD   *float64   `json:"byok_usage_usd"` // nil when not reported
@@ -140,7 +139,6 @@ type SnapshotKey struct {
 	OwnerID        string     `json:"owner_id,omitempty"`
 	OwnerType      string     `json:"owner_type,omitempty"`
 	Status         string     `json:"status,omitempty"`
-	Disabled       bool       `json:"disabled"`
 	CreatedAt      time.Time  `json:"created_at,omitzero"`
 	LastUsedAt     *time.Time `json:"last_used_at"`
 	LastUsedSource string     `json:"last_used_source,omitempty"`

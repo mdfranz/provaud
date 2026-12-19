@@ -225,11 +225,7 @@ func (m *Model) detailContent() (heading, body string) {
 	l.field("Class", k.Class)
 	l.field("Hint", k.Hint)
 	l.field("Workspace", named(k.ContainerName, k.ContainerID))
-	status := k.Status
-	if k.Disabled {
-		status += " (disabled)"
-	}
-	l.field("Status", status)
+	l.field("Status", k.Status)
 	l.blank()
 	l.field("Created", m.when(k.CreatedAt, false))
 	l.field("Created by", principalName(report, k.CreatedBy, k.CreatedByType))

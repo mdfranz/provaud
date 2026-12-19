@@ -156,7 +156,7 @@ func TestAnthropicDiffAndOrganization(t *testing.T) {
 	diff := readReport(t, second).Changes
 	// No workspace overlaps the baseline, which must not skip the comparison.
 	if diff == nil || diff.Status != model.SnapshotCompared || len(diff.New) != 1 || len(diff.Vanished) != 1 || len(diff.Changed) != 1 ||
-		!slices.Equal(diff.Changed[0].Fields, []string{"status", "disabled", "container_id"}) {
+		!slices.Equal(diff.Changed[0].Fields, []string{"status", "container_id"}) {
 		t.Fatalf("comparison: %+v", diff)
 	}
 
