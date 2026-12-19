@@ -166,7 +166,7 @@ const (
 	minFlexWidth  = 8
 	cellPadding   = 2
 	// minWindowWidth is the narrowest window the All tab's fixed columns fit.
-	minWindowWidth = 90
+	minWindowWidth = 94
 )
 
 // columnDefs lists the columns for the active tab, with NAME first among the
@@ -180,6 +180,7 @@ func (m *Model) columnDefs() []column {
 			return clean(firstNonEmpty(k.ContainerName, k.ContainerID))
 		}},
 		{title: "STATUS", width: 9, cell: func(_ *Model, k model.AuditedKey) string { return clean(k.Status) }},
+		{title: "AGE", width: 6, cell: func(m *Model, k model.AuditedKey) string { return m.age(k.Key) }},
 		{title: "LAST USED", width: 11, cell: func(m *Model, k model.AuditedKey) string { return m.lastUsed(k.Key) }},
 		{title: "LIMIT / USAGE", width: 17, cell: func(_ *Model, k model.AuditedKey) string { return limitUsage(k.Key) }},
 		{title: "FINDINGS", width: 10, cell: func(_ *Model, k model.AuditedKey) string { return findings(k.Findings) }},
@@ -293,6 +294,15 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
+}
+
+// age is how long ago the key was created, in whole days, like the AGE column
+// of audit and list. A key with no creation time shows "-".
+func (m *Model) age(k model.Key) string {
+	if k.CreatedAt.IsZero() {
+		return "-"
+	}
+	return fmt.Sprintf("%dd", max(0, int(m.now().Sub(k.CreatedAt)/(24*time.Hour))))
 }
 
 // lastUsed shows how long ago a key was used. A "~" means the provider did
