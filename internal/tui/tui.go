@@ -33,8 +33,9 @@ it keeps no snapshots and no request database. Read-only.
                              days of Anthropic usage history to read, or "max"
                              (default: at least 90, covering --stale-days)
 
-Keys: tab/shift+tab or 1-9 switch tabs, up/down move, r refreshes this target
-(all targets on the All tab), R refreshes every target, q quits.
+Keys: tab/shift+tab or 1-9 switch tabs, up/down move, enter or d opens the selected
+key, c shows what the credential could and could not see, esc goes back, r refreshes
+this target (all targets on the All tab), R refreshes every target, q quits.
 `
 
 // Env is what Main needs from its process.

@@ -315,6 +315,29 @@ func TestProviderStringsAreSanitized(t *testing.T) {
 	}
 }
 
+func TestTableShowsKeyAge(t *testing.T) {
+	m := twoTargets(t) // example-key was created 20 days before testNow; second-key too
+	got := plain(m)
+	if !strings.Contains(got, "AGE") || strings.Count(got, "20d") < 2 {
+		t.Errorf("the All tab should show an AGE column with each key's age:\n%s", got)
+	}
+	if h := strings.Index(got, "STATUS"); h < 0 || strings.Index(got, "AGE") < h || strings.Index(got, "LAST USED") < strings.Index(got, "AGE") {
+		t.Errorf("AGE belongs between STATUS and LAST USED:\n%s", got)
+	}
+	send(t, m, press(t, "2"))
+	if got := plain(m); !strings.Contains(got, "AGE") || !strings.Contains(got, "20d") {
+		t.Errorf("a target tab should show AGE too:\n%s", got)
+	}
+	var k model.Key
+	if m.age(k) != "-" {
+		t.Errorf("a key with no creation time should show -, got %q", m.age(k))
+	}
+	k.CreatedAt = testNow.Add(time.Hour) // clock skew: created in the future
+	if m.age(k) != "0d" {
+		t.Errorf("a future creation time should show 0d, got %q", m.age(k))
+	}
+}
+
 func TestTableFitsEveryWindowWidth(t *testing.T) {
 	f := newFakes(t)
 	m := New(context.Background(), f.config())
@@ -435,5 +458,27 @@ func TestManyBannersKeepTheHeaderOnScreen(t *testing.T) {
 		if !strings.Contains(got, "NAME") || !strings.Contains(got, "q quit") {
 			t.Errorf("height %d: header and help line must stay on screen:\n%s", height, got)
 		}
+	}
+}
+
+// The minimum width must be exactly enough for every fixed column: at it the
+// All tab shows all of them, one column narrower it asks for a wider window.
+func TestMinimumWidthFitsEveryColumn(t *testing.T) {
+	m := twoTargets(t)
+	m.Update(tea.WindowSizeMsg{Width: minWindowWidth, Height: 30})
+	got := plain(m)
+	for _, title := range []string{"TARGET", "NAME", "STATUS", "AGE", "LAST USED", "LIMIT / USAGE", "FINDINGS"} {
+		if !strings.Contains(got, title) {
+			t.Errorf("at %d columns the %s column is missing:\n%s", minWindowWidth, title, got)
+		}
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if w := ansi.StringWidth(line); w > minWindowWidth {
+			t.Errorf("line is %d wide at %d columns: %q", w, minWindowWidth, line)
+		}
+	}
+	m.Update(tea.WindowSizeMsg{Width: minWindowWidth - 1, Height: 30})
+	if !strings.Contains(plain(m), "too narrow") {
+		t.Errorf("one column under the minimum should ask for a wider window")
 	}
 }

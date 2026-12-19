@@ -43,6 +43,9 @@ var (
 
 // View implements tea.Model.
 func (m *Model) View() tea.View {
+	if m.mode != modeTable {
+		return m.paneView()
+	}
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("provaud") + helpStyle.Render("  read-only key viewer") + "\n")
 	b.WriteString(strings.Join(m.tabLines(), "\n") + "\n\n")
@@ -51,7 +54,7 @@ func (m *Model) View() tea.View {
 	if m.notice != "" {
 		b.WriteString(m.fit(noticeStyle.Render(clean(m.notice))) + "\n")
 	}
-	b.WriteString(m.fit(helpStyle.Render("tab/1-9 switch · up/down move · r refresh · R refresh all · q quit · ~ last use inferred or carried forward")))
+	b.WriteString(m.fit(helpStyle.Render("tab/1-9 switch · up/down move · enter details · c coverage · r refresh · R refresh all · q quit · ~ last use inferred or carried forward")))
 	v := tea.NewView(b.String())
 	v.AltScreen = true
 	return v
@@ -163,7 +166,7 @@ const (
 	minFlexWidth  = 8
 	cellPadding   = 2
 	// minWindowWidth is the narrowest window the All tab's fixed columns fit.
-	minWindowWidth = 90
+	minWindowWidth = 94
 )
 
 // columnDefs lists the columns for the active tab, with NAME first among the
@@ -177,6 +180,7 @@ func (m *Model) columnDefs() []column {
 			return clean(firstNonEmpty(k.ContainerName, k.ContainerID))
 		}},
 		{title: "STATUS", width: 9, cell: func(_ *Model, k model.AuditedKey) string { return clean(k.Status) }},
+		{title: "AGE", width: 6, cell: func(m *Model, k model.AuditedKey) string { return m.age(k.Key) }},
 		{title: "LAST USED", width: 11, cell: func(m *Model, k model.AuditedKey) string { return m.lastUsed(k.Key) }},
 		{title: "LIMIT / USAGE", width: 17, cell: func(_ *Model, k model.AuditedKey) string { return limitUsage(k.Key) }},
 		{title: "FINDINGS", width: 10, cell: func(_ *Model, k model.AuditedKey) string { return findings(k.Findings) }},
@@ -258,9 +262,11 @@ func (m *Model) bannerLines() int {
 // refreshRows rebuilds the rows for the active tab, keeping the selection in
 // range.
 func (m *Model) refreshRows() {
+	cur := m.table.Cursor() // layout empties the table, which resets it
 	m.layout()
 	cols := m.visibleColumns()
 	var rows []table.Row
+	m.rowKeys = m.rowKeys[:0]
 	for i, st := range m.states {
 		if (m.active != 0 && m.active-1 != i) || st.report == nil {
 			continue
@@ -271,14 +277,14 @@ func (m *Model) refreshRows() {
 				row[j] = c.cell(m, k)
 			}
 			rows = append(rows, row)
+			m.rowKeys = append(m.rowKeys, keyRef{state: i, key: k})
 		}
 	}
 	m.table.SetRows(rows)
-	// The table clamps an empty list's cursor to -1, which would still be
-	// there when keys come back, leaving nothing selected.
-	if c := m.table.Cursor(); c < 0 || c >= len(rows) {
-		m.table.SetCursor(max(0, len(rows)-1))
-	}
+	// Keep the selected row across a refresh, a resize or closing a view. The
+	// table reports -1 for an empty list, which would still be there when keys
+	// come back, leaving nothing selected.
+	m.table.SetCursor(min(max(cur, 0), max(0, len(rows)-1)))
 }
 
 func firstNonEmpty(ss ...string) string {
@@ -288,6 +294,15 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
+}
+
+// age is how long ago the key was created, in whole days, like the AGE column
+// of audit and list. A key with no creation time shows "-".
+func (m *Model) age(k model.Key) string {
+	if k.CreatedAt.IsZero() {
+		return "-"
+	}
+	return fmt.Sprintf("%dd", max(0, int(m.now().Sub(k.CreatedAt)/(24*time.Hour))))
 }
 
 // lastUsed shows how long ago a key was used. A "~" means the provider did
