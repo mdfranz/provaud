@@ -50,7 +50,7 @@ See the [command tree guide](cmd/IMPL.md) and [internal package guide](internal/
 3. Each collector makes provider-specific reads, normalizes the results into a report, adds coverage gaps, and runs its checks. On an audit with `--state` it also compares the normalized key configuration with that target's latest snapshot and saves the current one.
 4. The CLI renders the result. A multi-target run still prints successful target results when another target fails, and exits unsuccessfully in that case.
 
-`provaud tui` is a sibling front end: `cmd/provaud` calls `tui.Main`, which selects targets the same way and opens the same `app.Session` (request log and run ID), then runs `app.AuditTarget` per target from Bubble Tea commands. It never imports `cli`, keeps no snapshots or request database, and writes nothing to the terminal outside the UI.
+`provaud tui` is a sibling front end: `cmd/provaud` calls `tui.Main`, which selects targets the same way and opens the same `app.Session` (request log and run ID), then runs `app.AuditTarget` per target from Bubble Tea commands and supports per-tab search, status/findings filtering, and stable sorting. It never imports `cli`, keeps no snapshots or request database, and writes nothing to the terminal outside the UI.
 
 `list` and `get` reuse the same live collection path. They project the report onto keys, containers, or principals and omit audit findings from the output. `get` matches an exact ID first, then an exact name (or email for principals). Both record request metadata when `--state` is set and leave the audit snapshot baseline alone.
 
