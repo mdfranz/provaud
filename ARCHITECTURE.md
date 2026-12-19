@@ -5,6 +5,9 @@ provaud is a read-only CLI for inventorying and auditing API keys and related ac
 ```mermaid
 flowchart TD
     Entry["Command entry point"] --> CLI["CLI and target selection"]
+    Entry --> TUI["Terminal viewer (provaud tui)"]
+    TUI --> Config
+    TUI --> App
     CLI --> Config["Config and secret references"]
     CLI --> App["Per-target collection and checks"]
     App --> Clients["Provider clients and GET-only HTTP"]
@@ -22,11 +25,12 @@ See the [command tree guide](cmd/IMPL.md) and [internal package guide](internal/
 
 | Package | Responsibility |
 | --- | --- |
-| [cmd/provaud](cmd/provaud/IMPL.md) | Process entry point and interrupt cancellation |
+| [cmd/provaud](cmd/provaud/IMPL.md) | Process entry point, interrupt cancellation, and dispatch of `tui` |
 | [internal/cli](internal/cli/IMPL.md) | Argument parsing, run lifecycle, and text and JSON output |
+| [internal/tui](internal/tui/IMPL.md) | `provaud tui`: the read-only terminal viewer (Bubble Tea) |
 | [internal/config](internal/config/IMPL.md) | Target loading and selection, credential references, and default paths |
 | [internal/secrets](internal/secrets/IMPL.md) | Resolve environment references and redact credential formatting |
-| [internal/app](internal/app/IMPL.md) | Collect, normalize, check, and compare snapshots |
+| [internal/app](internal/app/IMPL.md) | Collect, normalize, check, and compare snapshots; open the run session (log, run ID) |
 | [internal/model](internal/model/IMPL.md) | Shared inventory, reports, findings, and snapshot shapes |
 | [internal/provider](internal/provider/IMPL.md) | Shared HTTP policy and optional listing interfaces |
 | [internal/provider/openrouter](internal/provider/openrouter/IMPL.md) | OpenRouter endpoints and offset pagination |
@@ -45,6 +49,8 @@ See the [command tree guide](cmd/IMPL.md) and [internal package guide](internal/
 2. The app handles each target independently and in order. It resolves the target's credential and, for providers with an organization identity, checks any configured expected organization before collecting inventory.
 3. Each collector makes provider-specific reads, normalizes the results into a report, adds coverage gaps, and runs its checks. On an audit with `--state` it also compares the normalized key configuration with that target's latest snapshot and saves the current one.
 4. The CLI renders the result. A multi-target run still prints successful target results when another target fails, and exits unsuccessfully in that case.
+
+`provaud tui` is a sibling front end: `cmd/provaud` calls `tui.Main`, which selects targets the same way and opens the same `app.Session` (request log and run ID), then runs `app.AuditTarget` per target from Bubble Tea commands. It never imports `cli`, keeps no snapshots or request database, and writes nothing to the terminal outside the UI.
 
 `list` and `get` reuse the same live collection path. They project the report onto keys, containers, or principals and omit audit findings from the output. `get` matches an exact ID first, then an exact name (or email for principals). Both record request metadata when `--state` is set and leave the audit snapshot baseline alone.
 

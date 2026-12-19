@@ -97,6 +97,16 @@ go run ./cmd/provaud audit openai
 
 Run `provaud audit` without a provider name to audit all configured targets (or all providers whose default environment variables are set when no config file is present).
 
+## Terminal UI
+
+```bash
+provaud tui [target|provider] [flags]
+```
+
+A read-only viewer for the keys of every configured target (or the one you name). It audits each target in the background, so a slow or failing provider never blocks the others, and shows one tab per target plus an `All` tab. Keys: `tab`/`shift+tab` or `1`-`9` switch tabs, up/down move, `r` refreshes the tab (every target on `All`), `R` refreshes all, `q` quits. A refresh is a full audit, so it is limited to once per 15 seconds per target.
+
+It needs a terminal on stdin and stdout, and takes `--config`, the threshold flags and `--usage-lookback-days` like `audit`. It keeps no snapshots or request database, so `--state`, `--state-dir` and `--json` are refused. Requests are still logged to the file described above, and nothing else is written to the terminal. It needs a window at least 90 columns wide. Detail, coverage, search, filter and sort views are planned.
+
 ## List and get
 
 `list` shows every object of one kind and `get` shows all fields of one:

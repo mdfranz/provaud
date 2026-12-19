@@ -1,6 +1,6 @@
 # CLI implementation
 
-[cli.go](cli.go) parses interleaved flags and positional arguments, selects targets, and manages the run log and state store. `Run` takes an injectable `Env` and returns the exit status. `execute` opens logging, routes to the app, and formats single or multiple target results. It starts and finishes a database run record only with `--state`, and passes a snapshot directory to the app only for an audit with state enabled. An omitted audit selector takes the multi-target path even with one target.
+[cli.go](cli.go) parses interleaved flags and positional arguments, selects targets, and manages the run log and state store. `Run` takes an injectable `Env` and returns the exit status. `execute` opens an `app.Session` (logging and run ID), routes to the app, and formats single or multiple target results. It starts and finishes a database run record only with `--state`, and passes a snapshot directory to the app only for an audit with state enabled. An omitted audit selector takes the multi-target path even with one target.
 
 | Exit code | Meaning |
 | --- | --- |

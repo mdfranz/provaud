@@ -1,6 +1,6 @@
 # App implementation
 
-[audit.go](audit.go) dispatches through `AuditTarget` and aggregates independent target results in `AuditTargets`. `checkExpectedOrg` rejects a mismatch or a configured expectation for a provider that cannot report its organization. [openrouter.go](openrouter.go) defines `Options` and `wrapTransport`, which installs logging and optionally request recording.
+[audit.go](audit.go) dispatches through `AuditTarget` and aggregates independent target results in `AuditTargets`. `checkExpectedOrg` rejects a mismatch or a configured expectation for a provider that cannot report its organization. [session.go](session.go) opens the request log, makes the run ID and returns the base `Options` for a front end (`OpenSession`), and `Finish` records the outcome and closes the log; `cli` and `tui` share it. [openrouter.go](openrouter.go) defines `Options` and `wrapTransport`, which installs logging and optionally request recording.
 
 | File | What to change here |
 | --- | --- |
