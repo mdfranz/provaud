@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -323,10 +324,6 @@ func TestTableFitsEveryWindowWidth(t *testing.T) {
 		for width := 50; width <= 220; width += 10 {
 			m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
 			for _, line := range strings.Split(plain(m), "\n") {
-				// Tab and help lines are free text; the table is what clips.
-				if strings.HasPrefix(strings.TrimSpace(line), "tab/") || strings.Contains(line, "read-only key viewer") {
-					continue
-				}
 				if w := ansi.StringWidth(line); w > width {
 					t.Fatalf("tab %s width %d: line is %d wide: %q", tab, width, w, line)
 				}
@@ -339,6 +336,104 @@ func TestTableFitsEveryWindowWidth(t *testing.T) {
 					t.Errorf("width %d should show the whole key name:\n%s", width, got)
 				}
 			}
+		}
+	}
+}
+
+func lineCount(m *Model) int { return strings.Count(plain(m), "\n") + 1 }
+
+// Banners above the All tab's table, extra tab lines and long errors must not
+// push the table's header or the help line off a short window.
+func TestViewFitsTheWindowHeight(t *testing.T) {
+	f := newFakes(t)
+	f.antKey = "wrong-key-EXAMPLE" // anthropic fails, openrouter loads
+	for _, height := range []int{14, 18, 24, 40} {
+		m := New(context.Background(), f.config())
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: height})
+		if n := lineCount(m); n > height {
+			t.Errorf("height %d, both targets loading: view is %d lines", height, n)
+		}
+		start(t, m) // one ready, one failed
+		got := plain(m)
+		if n := lineCount(m); n > height {
+			t.Errorf("height %d, one target failed: view is %d lines:\n%s", height, n, got)
+		}
+		if !strings.Contains(got, "NAME") || !strings.Contains(got, "or-key-EXAMPLE") || !strings.Contains(got, "q quit") {
+			t.Errorf("height %d: header, key and help must stay on screen:\n%s", height, got)
+		}
+	}
+}
+
+func TestManyTargetsWrapTheTabs(t *testing.T) {
+	var targets []config.Target
+	for i := 0; i < 14; i++ {
+		targets = append(targets, config.Target{Name: fmt.Sprintf("example-target-with-a-long-name-%d-and-more", i), Provider: "openrouter"})
+	}
+	m := New(context.Background(), Config{Targets: targets})
+	for _, width := range []int{90, 120} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
+		got := plain(m)
+		for _, line := range strings.Split(got, "\n") {
+			if w := ansi.StringWidth(line); w > width {
+				t.Fatalf("width %d: line is %d wide: %q", width, w, line)
+			}
+		}
+		for i := 1; i <= len(targets)+1; i++ {
+			if !strings.Contains(got, fmt.Sprintf("%d ", i)) {
+				t.Errorf("width %d: tab %d is missing:\n%s", width, i, got)
+			}
+		}
+		if n := lineCount(m); n > 30 {
+			t.Errorf("width %d: view is %d lines in a 30-line window", width, n)
+		}
+	}
+	// One tab wider than the window is cut, not wrapped.
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 30})
+	m.states[0].target.Name = strings.Repeat("w", 200)
+	for _, line := range m.tabLines() {
+		if ansi.StringWidth(line) > 90 {
+			t.Errorf("tab line is %d wide", ansi.StringWidth(line))
+		}
+	}
+}
+
+func TestEmptyReportKeepsCursorInRange(t *testing.T) {
+	m := New(context.Background(), Config{Targets: []config.Target{{Name: "example", Provider: "openrouter"}}})
+	m.Update(auditMsg{idx: 0, gen: 1, report: model.Report{Keys: []model.AuditedKey{{Key: model.Key{Name: "a"}}, {Key: model.Key{Name: "b"}}}}})
+	m.table.SetCursor(1)
+	m.Update(auditMsg{idx: 0, gen: 1, report: model.Report{}}) // refresh now returns no keys
+	if got := plain(m); !strings.Contains(got, "no keys") {
+		t.Errorf("empty report should say so:\n%s", got)
+	}
+	// Keys coming back must have a selection, not the empty table's -1.
+	m.states[0].finished = time.Time{}
+	m.Update(auditMsg{idx: 0, gen: 1, report: model.Report{Keys: []model.AuditedKey{{Key: model.Key{Name: "a"}}}}})
+	if c := m.table.Cursor(); c != 0 || m.table.SelectedRow() == nil {
+		t.Errorf("cursor = %d, selected %v after keys return, want 0 and a row", c, m.table.SelectedRow())
+	}
+}
+
+// With several targets still loading, their banner lines sit above the table:
+// the header and help line must stay on screen.
+func TestManyBannersKeepTheHeaderOnScreen(t *testing.T) {
+	var targets []config.Target
+	for i := 0; i < 5; i++ {
+		targets = append(targets, config.Target{Name: fmt.Sprintf("example-%d", i), Provider: "openrouter"})
+	}
+	for _, height := range []int{16, 24, 40} {
+		m := New(context.Background(), Config{Targets: targets})
+		m.Update(tea.WindowSizeMsg{Width: 120, Height: height})
+		keys := []model.AuditedKey{}
+		for i := 0; i < 60; i++ {
+			keys = append(keys, model.AuditedKey{Key: model.Key{Name: fmt.Sprintf("key-%d", i)}})
+		}
+		m.Update(auditMsg{idx: 0, gen: 1, report: model.Report{Keys: keys}}) // four targets still loading
+		got := plain(m)
+		if n := lineCount(m); n > height {
+			t.Errorf("height %d: view is %d lines:\n%s", height, n, got)
+		}
+		if !strings.Contains(got, "NAME") || !strings.Contains(got, "q quit") {
+			t.Errorf("height %d: header and help line must stay on screen:\n%s", height, got)
 		}
 	}
 }

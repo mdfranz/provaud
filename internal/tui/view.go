@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/table"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mdfranz/provaud/internal/model"
 	"github.com/mdfranz/provaud/internal/sanitize"
@@ -23,6 +24,14 @@ func clean(s string) string { return sanitize.Text(s, sanitize.MaxLen) }
 
 func cleanError(s string) string { return sanitize.Text(s, maxErrorLen) }
 
+// maxTabName bounds a target name in its tab.
+const maxTabName = 24
+
+// fit cuts a line to the window width. Free text (errors, notices, the help
+// line) can be wider than the window, and a wrapped line would push the
+// table's header off the screen.
+func (m *Model) fit(s string) string { return ansi.Truncate(s, m.width, "…") }
+
 var (
 	titleStyle  = lipgloss.NewStyle().Bold(true)
 	tabStyle    = lipgloss.NewStyle().Padding(0, 1).Faint(true)
@@ -36,33 +45,46 @@ var (
 func (m *Model) View() tea.View {
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("provaud") + helpStyle.Render("  read-only key viewer") + "\n")
-	b.WriteString(m.tabs() + "\n\n")
+	b.WriteString(strings.Join(m.tabLines(), "\n") + "\n\n")
 	b.WriteString(m.body())
 	b.WriteString("\n")
 	if m.notice != "" {
-		b.WriteString(noticeStyle.Render(clean(m.notice)) + "\n")
+		b.WriteString(m.fit(noticeStyle.Render(clean(m.notice))) + "\n")
 	}
-	b.WriteString(helpStyle.Render("tab/1-9 switch · up/down move · r refresh · R refresh all · q quit · ~ last use inferred or carried forward"))
+	b.WriteString(m.fit(helpStyle.Render("tab/1-9 switch · up/down move · r refresh · R refresh all · q quit · ~ last use inferred or carried forward")))
 	v := tea.NewView(b.String())
 	v.AltScreen = true
 	return v
 }
 
-func (m *Model) tabs() string {
+// tabLines lays the tabs out in as many lines as the window needs, so many
+// targets (or long names) wrap instead of running off the right edge.
+func (m *Model) tabLines() []string {
 	labels := make([]string, 0, len(m.states)+1)
 	labels = append(labels, fmt.Sprintf("1 All (%d)", m.keyCount(-1)))
 	for i, st := range m.states {
-		label := fmt.Sprintf("%d %s %s", i+2, clean(st.target.Name), m.indicator(st, i))
-		labels = append(labels, label)
+		name := sanitize.Text(st.target.Name, maxTabName)
+		labels = append(labels, fmt.Sprintf("%d %s %s", i+2, name, m.indicator(st, i)))
 	}
+	var lines []string
+	var line string
 	for i, l := range labels {
 		if i == m.active {
-			labels[i] = activeTab.Render(l)
+			l = activeTab.Render(l)
 		} else {
-			labels[i] = tabStyle.Render(l)
+			l = tabStyle.Render(l)
 		}
+		if line != "" && lipgloss.Width(line)+lipgloss.Width(l) > m.width {
+			lines = append(lines, line)
+			line = ""
+		}
+		line += l
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, labels...)
+	lines = append(lines, line)
+	for i := range lines {
+		lines[i] = m.fit(lines[i]) // one tab wider than the window
+	}
+	return lines
 }
 
 // indicator is a target's state at a glance: loading, failed, partial, or the
@@ -100,7 +122,7 @@ func (m *Model) body() string {
 		case statusLoading:
 			return fmt.Sprintf("%s loading %s\n", m.spin.View(), clean(st.target.Name))
 		case statusFailed:
-			return errorStyle.Render("error: "+st.err) + "\n" + helpStyle.Render("press r to retry") + "\n"
+			return errorStyle.Width(m.width).Render("error: "+st.err) + "\n" + helpStyle.Render("press r to retry") + "\n"
 		}
 	}
 	var out strings.Builder
@@ -108,9 +130,9 @@ func (m *Model) body() string {
 		for _, st := range m.states {
 			switch st.status {
 			case statusLoading:
-				fmt.Fprintf(&out, "%s loading %s\n", m.spin.View(), clean(st.target.Name))
+				out.WriteString(m.fit(fmt.Sprintf("%s loading %s", m.spin.View(), clean(st.target.Name))) + "\n")
 			case statusFailed:
-				out.WriteString(errorStyle.Render(fmt.Sprintf("%s failed: %s", clean(st.target.Name), st.err)) + "\n")
+				out.WriteString(m.fit(errorStyle.Render(fmt.Sprintf("%s failed: %s", clean(st.target.Name), st.err))) + "\n")
 			}
 		}
 	}
@@ -213,8 +235,24 @@ func (m *Model) layout() {
 	m.table.SetRows(nil)
 	m.table.SetColumns(tc)
 	m.table.SetWidth(m.width)
-	// Title, tabs, spacer, header, notice, help.
-	m.table.SetHeight(max(3, m.height-7))
+	// Title, tabs, spacer, header, notice, help, plus every extra tab line and
+	// the loading and failed lines the All tab prints above the table.
+	m.table.SetHeight(max(3, m.height-7-(len(m.tabLines())-1)-m.bannerLines()))
+}
+
+// bannerLines is how many status lines body prints above the All tab's table:
+// one per target that is still loading or failed.
+func (m *Model) bannerLines() int {
+	if m.active != 0 {
+		return 0
+	}
+	n := 0
+	for _, st := range m.states {
+		if st.status != statusReady {
+			n++
+		}
+	}
+	return n
 }
 
 // refreshRows rebuilds the rows for the active tab, keeping the selection in
@@ -236,8 +274,10 @@ func (m *Model) refreshRows() {
 		}
 	}
 	m.table.SetRows(rows)
-	if m.table.Cursor() >= len(rows) {
-		m.table.SetCursor(len(rows) - 1)
+	// The table clamps an empty list's cursor to -1, which would still be
+	// there when keys come back, leaving nothing selected.
+	if c := m.table.Cursor(); c < 0 || c >= len(rows) {
+		m.table.SetCursor(max(0, len(rows)-1))
 	}
 }
 
